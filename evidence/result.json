@@ -1,0 +1,105 @@
+{
+  "taskId": "AH-PILOT-001",
+  "checkedRealSuccessfulTurns": [
+    {
+      "phase": "delegate",
+      "platform": "codex",
+      "nativeExit": 0
+    },
+    {
+      "phase": "accept",
+      "platform": "dsh",
+      "nativeExit": 0
+    },
+    {
+      "phase": "produce",
+      "platform": "dsh",
+      "nativeExit": 0
+    },
+    {
+      "phase": "readback",
+      "platform": "codex",
+      "nativeExit": 0
+    }
+  ],
+  "launchReservations": 5,
+  "onePreModelFailure": "native-tool-executor-unavailable-before-request",
+  "ledger": [
+    {
+      "seq": 1,
+      "type": "reserved",
+      "at": "2026-12-03T18:58:03.668Z"
+    },
+    {
+      "seq": 2,
+      "type": "delegated",
+      "at": "2026-12-03T18:58:36.817Z"
+    },
+    {
+      "seq": 3,
+      "type": "reserved",
+      "at": "2026-12-03T18:58:36.821Z"
+    },
+    {
+      "seq": 4,
+      "type": "preflight_failed",
+      "at": "2026-12-03T19:00:25.825Z"
+    },
+    {
+      "seq": 5,
+      "type": "reserved",
+      "at": "2026-12-03T19:00:25.826Z"
+    },
+    {
+      "seq": 6,
+      "type": "delivered",
+      "at": "2026-12-03T19:00:27.910Z"
+    },
+    {
+      "seq": 7,
+      "type": "accepted",
+      "at": "2026-12-03T19:00:30.986Z"
+    },
+    {
+      "seq": 8,
+      "type": "reserved",
+      "at": "2026-12-03T19:00:30.989Z"
+    },
+    {
+      "seq": 9,
+      "type": "disconnected",
+      "at": "2026-12-03T19:00:33.153Z"
+    },
+    {
+      "seq": 10,
+      "type": "returned",
+      "at": "2026-12-03T19:00:38.612Z"
+    },
+    {
+      "seq": 11,
+      "type": "reserved",
+      "at": "2026-12-03T19:00:38.833Z"
+    },
+    {
+      "seq": 12,
+      "type": "readback",
+      "at": "2026-12-03T19:00:50.542Z"
+    }
+  ],
+  "sameCodexSession": true,
+  "sameDshSession": true,
+  "persistedDshInputSequences": [
+    14,
+    27
+  ],
+  "deliveredBeforeAcceptance": true,
+  "duplicateBeforeAcceptance": true,
+  "duplicateAfterReturn": true,
+  "nativeProduceTurnCount": 1,
+  "resultsCount": 1,
+  "transportDisconnected": true,
+  "beforeResult": "hold-unknown",
+  "afterResult": "recovered-original-no-replay",
+  "observedSameReceiptInOriginalCodexSession": true,
+  "artifactSHA256": "34582c229da0b4d90f7b618e114c9c91fc04c33fae472df4459a313fae69059a"
+}

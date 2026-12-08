@@ -336,6 +336,28 @@ function renderMemberQuotaHtml(member) {
       <div class="quota-chips">${chipsHtml}</div>
       ${quota.reason ? `<div class="member-quota__note">${escapeHtml(quota.reason)}</div>` : ''}
       ${quota.pauseText ? `<div class="member-quota__pause">${escapeHtml(quota.pauseText)}</div>` : ''}
+      ${renderQuotaAccountsHtml(member)}
+    </div>
+  `;
+}
+
+// 月额度按几个账号算（甲 12-08 定）：同一家有几个账号，月预算就放大几倍；90% 上限仍按当前账号的真实读数
+function renderQuotaAccountsHtml(member) {
+  const hasMonthly = (member.quota?.windows || []).some((w) => w.key === 'monthly');
+  if (!hasMonthly) return '';
+  const current = ui.snapshot.quota_accounts?.[member.member_id] || 1;
+  const editable = ui.mode === DATA_MODE.MOCK || (ui.mode === DATA_MODE.HTTP_LIVE && !ui.snapshot.service_unavailable);
+  const options = [1, 2, 3, 4]
+    .map((n) => `<option value="${n}" ${n === current ? 'selected' : ''}>${n} 个账号</option>`)
+    .join('');
+  return `
+    <div class="quota-accounts">
+      <label class="quota-accounts__row">
+        <span>月额度按</span>
+        <select data-quota-accounts="${escapeHtml(member.member_id)}" aria-label="${escapeHtml(member.display_name)}的月额度按几个账号算" ${editable ? '' : 'disabled'}>${options}</select>
+        <span>算</span>
+      </label>
+      <div class="member-quota__note">同一家服务有几个账号轮换用就选几个，月预算按倍数放宽。这里只读得到正在用的账号，换到另一个账号后请改回 1。</div>
     </div>
   `;
 }
@@ -2291,6 +2313,21 @@ function bindEvents() {
   });
 
   els.inspectorDrawer.addEventListener('change', async (e) => {
+    const accountsSelect = e.target.closest?.('[data-quota-accounts]');
+    if (accountsSelect) {
+      const memberId = accountsSelect.dataset.quotaAccounts;
+      const n = Number(accountsSelect.value);
+      try {
+        if (ui.mode === DATA_MODE.MOCK) mockTransport.setQuotaAccounts(memberId, n);
+        else if (ui.mode === DATA_MODE.HTTP_LIVE && !ui.snapshot.service_unavailable) await liveTransport.setQuotaAccounts(memberId, n);
+        else return;
+        showToast(n === 1 ? '月额度改回按 1 个账号算' : `月额度改为按 ${n} 个账号算，下次读额度时生效`);
+      } catch (err) {
+        showToast(err.message);
+      }
+      renderAll({ scrollToBottom: false });
+      return;
+    }
     if (e.target.id === 'chk-unattended') {
       if (ui.mode === DATA_MODE.MOCK) {
         mockTransport.setUnattendedProactive(e.target.checked);

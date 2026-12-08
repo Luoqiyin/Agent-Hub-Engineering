@@ -173,6 +173,7 @@ export function normalizeV02Snapshot(raw) {
       raw.controls?.unattended_proactive_enabled ?? raw.unattended_proactive_enabled ?? false,
     ),
     quiet_hours: raw.controls?.quiet_hours ?? raw.quiet_hours ?? null,
+    quota_accounts: raw.controls?.quota_accounts ?? raw.quota_accounts ?? {},
     authority_version: raw.authority_version ?? 1,
     cursor: raw.cursor || null,
     stream_status: STREAM_STATUS.OFF,
@@ -251,6 +252,7 @@ export function applyV02ChangeFrame(currentSnap, frame) {
         : attrs.controls && Object.hasOwn(attrs.controls, 'quiet_hours')
           ? attrs.controls.quiet_hours
           : currentSnap.quiet_hours ?? null,
+      quota_accounts: attrs.quota_accounts ?? attrs.controls?.quota_accounts ?? currentSnap.quota_accounts ?? {},
       authority_version: attrs.authority_version ?? currentSnap.authority_version,
       cursor: frame.cursor || currentSnap.cursor,
       messages: nextMessages,
@@ -491,6 +493,24 @@ export class PublicGroupHttpTransport {
     return actual;
   }
 
+  /** 月额度按几个账号算：n 为 1–4，1 即取消（只放大月窗口的预算，90% 上限不变） */
+  async setQuotaAccounts(memberId, n) {
+    const res = await fetch(`${this.baseUrl}/controls`, {
+      method: 'PATCH',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ quota_accounts: { [memberId]: n } }),
+    });
+    if (!res.ok) throw new Error(`设置月额度账号数失败（HTTP ${res.status}）`);
+    const data = await res.json();
+    const actual = data?.quota_accounts ?? {};
+    if (this.snapshot) {
+      this.snapshot.quota_accounts = actual;
+      this.emit();
+    }
+    return actual[memberId] ?? 1;
+  }
+
   async _handleFrame(frame, { fromPoll = false } = {}) {
     if (!this.snapshot || !frame) return;
     const before = this.snapshot.cursor;
@@ -639,6 +659,16 @@ export class MockHubTransport {
     this.state.quiet_hours = quiet ? { start: quiet.start, end: quiet.end } : null;
     this.state.authority_version += 1;
     this.emit();
+  }
+
+  setQuotaAccounts(memberId, n) {
+    const next = { ...(this.state.quota_accounts || {}) };
+    if (n === 1) delete next[memberId];
+    else next[memberId] = n;
+    this.state.quota_accounts = next;
+    this.state.authority_version += 1;
+    this.emit();
+    return n;
   }
 
   /** 演示断网与恢复：只改推送状态，用于体验离线排队，不代表真实连接 */

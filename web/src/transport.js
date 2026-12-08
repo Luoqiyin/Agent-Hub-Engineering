@@ -172,6 +172,7 @@ export function normalizeV02Snapshot(raw) {
     unattended_proactive_enabled: Boolean(
       raw.controls?.unattended_proactive_enabled ?? raw.unattended_proactive_enabled ?? false,
     ),
+    quiet_hours: raw.controls?.quiet_hours ?? raw.quiet_hours ?? null,
     authority_version: raw.authority_version ?? 1,
     cursor: raw.cursor || null,
     stream_status: STREAM_STATUS.OFF,
@@ -245,6 +246,11 @@ export function applyV02ChangeFrame(currentSnap, frame) {
         attrs.controls?.unattended_proactive_enabled ??
         attrs.unattended_proactive_enabled ??
         currentSnap.unattended_proactive_enabled,
+      quiet_hours: Object.hasOwn(attrs, 'quiet_hours')
+        ? attrs.quiet_hours
+        : attrs.controls && Object.hasOwn(attrs.controls, 'quiet_hours')
+          ? attrs.controls.quiet_hours
+          : currentSnap.quiet_hours ?? null,
       authority_version: attrs.authority_version ?? currentSnap.authority_version,
       cursor: frame.cursor || currentSnap.cursor,
       messages: nextMessages,
@@ -467,6 +473,24 @@ export class PublicGroupHttpTransport {
     return actual;
   }
 
+  /** 休息时段：{ start, end }（HH:MM，可跨午夜）或 null 取消 */
+  async setQuietHours(quiet) {
+    const res = await fetch(`${this.baseUrl}/controls`, {
+      method: 'PATCH',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ quiet_hours: quiet }),
+    });
+    if (!res.ok) throw new Error(`设置休息时段失败（HTTP ${res.status}）`);
+    const data = await res.json();
+    const actual = data?.quiet_hours ?? null;
+    if (this.snapshot) {
+      this.snapshot.quiet_hours = actual;
+      this.emit();
+    }
+    return actual;
+  }
+
   async _handleFrame(frame, { fromPoll = false } = {}) {
     if (!this.snapshot || !frame) return;
     const before = this.snapshot.cursor;
@@ -607,6 +631,12 @@ export class MockHubTransport {
 
   setUnattendedProactive(enabled) {
     this.state.unattended_proactive_enabled = Boolean(enabled);
+    this.state.authority_version += 1;
+    this.emit();
+  }
+
+  setQuietHours(quiet) {
+    this.state.quiet_hours = quiet ? { start: quiet.start, end: quiet.end } : null;
     this.state.authority_version += 1;
     this.emit();
   }

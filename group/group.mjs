@@ -8,10 +8,13 @@ import { GroupData, GroupError, human, makeReply, makeOpening, maxMessages, memb
 export const autonomyQuotaLimit = 90
 // 读数多旧就不再可信：额度模块正常约 3 分钟刷新一次，超过 15 分钟（约三轮都没刷新成功）按未知处理
 export const autonomyQuotaMaxAgeMs = 15 * 60_000
+// 起步额度：窗口刚刷新、按时间算的预算还接近 0 时，自主活动也有这么多可用
+export const autonomyBudgetFloorPercent = 5
 
 /**
  * 自主活动的默认预算：按额度窗口已过去的时间比例给（甲 2026-12-08 定）。
  * 5 小时窗口过了 2.5 小时，预算就是 50%；周窗口过了 3.5 天，也是 50%。
+ * 窗口刚刷新时另有 autonomyBudgetFloorPercent 的起步额度，取两者中较大的（甲 12-08 定 5%）。
  * 「已用」是该账号在这个窗口里的真实总用量（含用户自己直接用的），超过预算就暂停自主发言，
  * 人类直接发话不受影响。读不到刷新时间、或窗口长度未知时算不出预算，只按 autonomyQuotaLimit 上限（N14 §5.1）。
  * @returns {number | null} 0–100，保留一位小数
@@ -28,7 +31,34 @@ export function paceBudgetPercent(window, nowMs = Date.now()) {
     start = at.getTime()
   } else return null
   const passed = Math.min(1, Math.max(0, (nowMs - start) / (reset - start)))
-  return Math.round(passed * 1000) / 10
+  return Math.max(autonomyBudgetFloorPercent, Math.round(passed * 1000) / 10)
+}
+
+const clock = /^([01][0-9]|2[0-3]):([0-5][0-9])$/
+
+/**
+ * 休息时段（甲 12-08 定，N08 安静时段）：由用户自己设开始与结束时间，可以跨午夜，默认不设。
+ * 时段里成员不主动开新话题；人类发话照常回复，由人类发话引出的成员互聊照常（仍受额度预算约束）。
+ * 按主机本地时间算。
+ * @returns {{start: string, end: string} | null}
+ */
+export function parseQuietHours(value) {
+  if (value === null) return null
+  const start = clock.exec(value?.start ?? ''), end = clock.exec(value?.end ?? '')
+  if (!start || !end || value.start === value.end) throw new GroupError(400, 'invalid_quiet_hours')
+  return { start: value.start, end: value.end }
+}
+
+/** 现在是否在休息时段里；在的话还要多久结束（毫秒），不在返回 0 */
+export function quietRemainingMs(quiet, at = new Date()) {
+  if (!quiet) return 0
+  const minutes = text => { const [h, m] = text.split(':').map(Number); return h * 60 + m }
+  const start = minutes(quiet.start), end = minutes(quiet.end)
+  const nowMin = at.getHours() * 60 + at.getMinutes() + at.getSeconds() / 60 + at.getMilliseconds() / 60_000
+  const inside = start < end ? nowMin >= start && nowMin < end : nowMin >= start || nowMin < end
+  if (!inside) return 0
+  const left = (end - nowMin + 24 * 60) % (24 * 60)
+  return Math.ceil(left * 60_000)
 }
 
 /**
@@ -266,14 +296,14 @@ export function openGroup({ directory, adapter, dataMode, roster, quota = null, 
     idleTimer = null
   }
 
-  function scheduleIdle() {
+  function scheduleIdle(delay = idleDelay) {
     stopIdle()
     if (closed || !data.read().enabled) return trace('idle.off', { closed, enabled: data.read().enabled })
-    trace('idle.scheduled', { after_ms: idleDelay })
+    trace('idle.scheduled', { after_ms: delay })
     idleTimer = setTimeout(() => {
       idleTimer = null
       enqueue(openTopic).catch(error => console.error(error.message))
-    }, idleDelay)
+    }, delay)
     idleTimer.unref?.()
   }
 
@@ -334,6 +364,12 @@ export function openGroup({ directory, adapter, dataMode, roster, quota = null, 
   async function openTopic() {
     trace('topic.chance', { closed, enabled: data.read().enabled })
     if (closed || !data.read().enabled) return
+    // 休息时段里不开新话题，等时段结束后再给机会
+    const quietLeft = quietRemainingMs(data.read().quiet_hours ?? null)
+    if (quietLeft > 0) {
+      trace('topic.quiet', { after_ms: quietLeft })
+      return scheduleIdle(quietLeft)
+    }
     const chainEpoch = epoch
     const allowed = (await verdicts(null)).filter(verdict => verdict.ok).map(verdict => verdict.member)
     const start = allowed.length ? topicTurn++ % allowed.length : 0
@@ -438,15 +474,26 @@ export function openGroup({ directory, adapter, dataMode, roster, quota = null, 
       }
       return { ok: true, ...result }
     },
-    controls(enabled) {
-      if (typeof enabled !== 'boolean') throw new GroupError(400, 'invalid_control')
+    /** controls(true/false) 或 controls({ unattended_proactive_enabled?, quiet_hours? })；quiet_hours 为 null 即取消休息时段 */
+    controls(input) {
+      const body = typeof input === 'boolean' ? { unattended_proactive_enabled: input } : input
+      if (!body || typeof body !== 'object') throw new GroupError(400, 'invalid_control')
+      const enabled = body.unattended_proactive_enabled
+      const hasEnabled = enabled !== undefined, hasQuiet = Object.hasOwn(body, 'quiet_hours')
+      if ((!hasEnabled && !hasQuiet) || (hasEnabled && typeof enabled !== 'boolean')) throw new GroupError(400, 'invalid_control')
+      const quiet = hasQuiet ? parseQuietHours(body.quiet_hours) : undefined
       const changed = data.edit(state => {
-        if (state.enabled !== enabled) {
+        if (hasEnabled && state.enabled !== enabled) {
           state.enabled = enabled
           state.revision++
         }
-        return { unattended_proactive_enabled: state.enabled, authority_version: state.revision }
+        if (hasQuiet && JSON.stringify(state.quiet_hours ?? null) !== JSON.stringify(quiet)) {
+          state.quiet_hours = quiet
+          state.revision++
+        }
+        return { unattended_proactive_enabled: state.enabled, quiet_hours: state.quiet_hours ?? null, authority_version: state.revision }
       })
+      if (!hasEnabled) return changed
       if (enabled) {
         heard()
         scheduleIdle()

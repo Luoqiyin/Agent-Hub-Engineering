@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { openGroup, paceBudgetPercent } from './group.mjs'
+import { openGroup, paceBudgetPercent, parseQuietHours, quietRemainingMs } from './group.mjs'
 import { rosterFor } from './state.mjs'
 
 // 零模型：注入适配器与注入额度，不启动任何原生成员。
@@ -121,6 +121,9 @@ test('the default budget follows how much of each quota window has passed (甲 2
   assert.equal(paceBudgetPercent({ key: 'five_hour', resets_at: hours(2.5) }, now), 50)
   assert.equal(paceBudgetPercent({ key: 'weekly', resets_at: hours(3.5 * 24) }, now), 50)
   assert.equal(paceBudgetPercent({ key: 'five_hour', resets_at: hours(4) }, now), 20)
+  // 窗口刚刷新：起步额度 5%（甲 12-08 定），之后按时间往上涨
+  assert.equal(paceBudgetPercent({ key: 'five_hour', resets_at: hours(5) }, now), 5)
+  assert.equal(paceBudgetPercent({ key: 'weekly', resets_at: hours(7 * 24 - 1) }, now), 5)
   // 月窗口按日历月往回推
   assert.equal(paceBudgetPercent({ key: 'monthly', resets_at: '2026-12-08T12:00:00Z' }, Date.parse('2026-11-23T12:00:00Z')), 50)
   // 算不出就给 null，不猜：没有刷新时间、窗口种类不认识
@@ -196,6 +199,45 @@ test('nobody opening a topic doubles the wait before the next chance, so a quiet
   const topics = turns.filter(turn => turn.purpose === 'topic').length
   // 间隔 40、80、160、160ms…：400ms 内最多约 4 轮 × 2 人，远少于按固定 40ms 的 10 轮
   assert.ok(topics >= 2 && topics <= 8, `实际 ${topics} 次`)
+})
+
+test('quiet hours are set by the user, may cross midnight, and say how long they still last', () => {
+  assert.equal(parseQuietHours(null), null)
+  assert.deepEqual(parseQuietHours({ start: '23:00', end: '08:00' }), { start: '23:00', end: '08:00' })
+  for (const bad of [{ start: '25:00', end: '08:00' }, { start: '23:00' }, { start: '8:00', end: '09:00' }, { start: '10:00', end: '10:00' }, 'night']) {
+    assert.throws(() => parseQuietHours(bad), /invalid_quiet_hours/)
+  }
+  const at = (h, m = 0) => new Date(2026, 11, 8, h, m)
+  const night = { start: '23:00', end: '08:00' }
+  assert.equal(quietRemainingMs(night, at(23, 30)), 8.5 * 60 * 60_000)
+  assert.equal(quietRemainingMs(night, at(7, 0)), 60 * 60_000)
+  assert.equal(quietRemainingMs(night, at(8, 0)), 0)
+  assert.equal(quietRemainingMs(night, at(12, 0)), 0)
+  const lunch = { start: '12:00', end: '13:30' }
+  assert.equal(quietRemainingMs(lunch, at(12, 30)), 60 * 60_000)
+  assert.equal(quietRemainingMs(lunch, at(14, 0)), 0)
+  assert.equal(quietRemainingMs(null, at(3, 0)), 0)
+})
+
+test('during quiet hours nobody opens a topic, but the human still gets answers and members still pick up', async t => {
+  const { group, turns, say, messages } = await setup(t, {
+    idle: { first: 30, max: 120 },
+    script: (_member, purpose, _prompt, index) => purpose === 'topic' ? '换个话题' : index < 3 ? `回复 ${index + 1}` : null,
+  })
+  // 把此刻前后各一小时设为休息时段
+  const hm = d => String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0')
+  const set = group.controls({ quiet_hours: { start: hm(new Date(Date.now() - 3600_000)), end: hm(new Date(Date.now() + 3600_000)) } })
+  assert.ok(set.quiet_hours)
+  assert.deepEqual(group.snapshot().quiet_hours, set.quiet_hours)
+  assert.equal(group.snapshot().unattended_proactive_enabled, true, '只改时段，不动开关')
+  await wait(200)
+  assert.equal(turns.filter(turn => turn.purpose === 'topic').length, 0, '休息时段里没人开新话题')
+  say('还醒着吗')
+  await until(() => turns.length >= 3)
+  assert.ok(messages().some(message => message.body === '回复 3'), '人类发话引出的成员互聊照常')
+  // 取消休息时段：controls 只给 quiet_hours: null
+  assert.equal(group.controls({ quiet_hours: null }).quiet_hours, null)
+  assert.throws(() => group.controls({}), /invalid_control/)
 })
 
 test('a member repeating its own last line is treated as a technical fault and the chain stops', async t => {

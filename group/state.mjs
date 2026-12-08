@@ -128,7 +128,8 @@ export function snapshot(state, dataMode) {
     group_id: groupId, title: '唯一公共群', host_id: 'ah01-isolated-host', data_mode: dataMode,
     available_native_count: available, required_native_for_v1: 2,
     readiness_level: available === 2 ? 'ready_multi' : available === 1 ? 'degraded_single' : 'degraded_zero',
-    unattended_proactive_enabled: state.enabled, authority_version: state.revision, members: [human, ...members],
+    unattended_proactive_enabled: state.enabled, quiet_hours: state.quiet_hours ?? null,
+    authority_version: state.revision, members: [human, ...members],
     messages: state.messages.filter(message => visibleMessage(state, message.id)).map(message => viewMessage(state, message)),
   }
 }

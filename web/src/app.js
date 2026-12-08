@@ -71,6 +71,7 @@ const ui = {
   flushing: false,
   flushProgress: null,
   queueStop: null,
+  quietDraft: null,
   networkSuspectUntil: 0,
   flushNotBefore: 0,
   wasOffline: null,
@@ -1341,8 +1342,49 @@ function renderMembersPanel() {
         </div>
         <input type="checkbox" id="chk-unattended" ${ui.snapshot.unattended_proactive_enabled ? 'checked' : ''} ${isAh01 || (isLive && ui.snapshot.service_unavailable) ? 'disabled' : ''} />
       </label>
+      ${renderQuietHoursHtml(isAh01 || (isLive && ui.snapshot.service_unavailable))}
     </div>
   `;
+}
+
+// 休息时段（N08 安静时段，由用户自己设，默认不设）：时段里成员不主动开新话题，你发话照常回复
+function renderQuietHoursHtml(disabled) {
+  const saved = ui.snapshot.quiet_hours || null;
+  const shown = ui.quietDraft || saved || { start: '', end: '' };
+  const status = saved
+    ? `现在设为 ${saved.start}–${saved.end}${saved.start > saved.end ? '（跨午夜）' : ''}`
+    : '未设置';
+  const off = disabled ? 'disabled' : '';
+  return `
+    <div class="quiet-hours">
+      <strong>休息时段</strong>
+      <div class="notice-card__desc">时段里成员不主动开新话题；你发话照常回复，你引出的成员互聊也照常。按这台电脑的时间算。${escapeHtml(status)}。</div>
+      <div class="quiet-hours__row">
+        <input type="time" id="quiet-start" aria-label="休息开始时间" value="${escapeHtml(shown.start)}" ${off} />
+        <span aria-hidden="true">至</span>
+        <input type="time" id="quiet-end" aria-label="休息结束时间" value="${escapeHtml(shown.end)}" ${off} />
+        <button type="button" class="chip-btn" data-action="save-quiet" ${off}>保存</button>
+        ${saved ? `<button type="button" class="chip-btn" data-action="clear-quiet" ${off}>取消休息时段</button>` : ''}
+      </div>
+    </div>
+  `;
+}
+
+async function applyQuietHours(quiet) {
+  try {
+    if (ui.mode === DATA_MODE.MOCK) {
+      mockTransport.setQuietHours(quiet);
+    } else if (ui.mode === DATA_MODE.HTTP_LIVE && !ui.snapshot.service_unavailable) {
+      await liveTransport.setQuietHours(quiet);
+    } else {
+      return;
+    }
+    ui.quietDraft = null;
+    showToast(quiet ? `休息时段已设为 ${quiet.start}–${quiet.end}` : '已取消休息时段');
+  } catch (err) {
+    showToast(err.message);
+  }
+  renderAll({ scrollToBottom: false });
 }
 
 function renderEvidencePanel() {
@@ -2063,6 +2105,27 @@ function bindEvents() {
       ui.showBriefingDemo = true;
       renderInlineNotices();
       showToast('已在顶部展示一次可跳过的范围简报');
+    }
+  });
+
+  // 休息时段：输入中的值先存草稿，免得快照刷新把正在填的时间冲掉
+  els.inspectorDrawer.addEventListener('input', (e) => {
+    if (e.target.id === 'quiet-start' || e.target.id === 'quiet-end') {
+      ui.quietDraft = {
+        start: els.inspectorDrawer.querySelector('#quiet-start')?.value || '',
+        end: els.inspectorDrawer.querySelector('#quiet-end')?.value || '',
+      };
+    }
+  });
+  els.inspectorDrawer.addEventListener('click', (e) => {
+    if (e.target.closest('[data-action="save-quiet"]')) {
+      const start = els.inspectorDrawer.querySelector('#quiet-start')?.value || '';
+      const end = els.inspectorDrawer.querySelector('#quiet-end')?.value || '';
+      if (!start || !end) return showToast('请填好开始和结束时间');
+      if (start === end) return showToast('开始和结束时间不能相同');
+      applyQuietHours({ start, end });
+    } else if (e.target.closest('[data-action="clear-quiet"]')) {
+      applyQuietHours(null);
     }
   });
 

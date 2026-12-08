@@ -134,7 +134,7 @@ export async function openGroupHost({ directory, adapter, token = randomBytes(24
       if (route === '/events' && method === 'GET') return stream(req, res, req.headers['last-event-id'] ?? url.searchParams.get('after'))
       const evidence = /^\/messages\/([A-Za-z0-9_-]+)\/evidence$/.exec(route)
       if (evidence && method === 'GET') return json(res, 200, group.evidence(evidence[1]))
-      if (route === '/controls' && method === 'PATCH') return json(res, 200, group.controls((await input(req)).unattended_proactive_enabled))
+      if (route === '/controls' && method === 'PATCH') return json(res, 200, group.controls(await input(req)))
       if (route === '/lab/probe' && method === 'POST') return json(res, 200, await group.probe((await input(req)).member_id))
       if (route === '/lab/suspend' && method === 'POST') return json(res, 200, group.suspend((await input(req)).member_id))
       if (route === '/lab/background' && method === 'POST') return json(res, 200, group.background((await input(req)).source_message_id))

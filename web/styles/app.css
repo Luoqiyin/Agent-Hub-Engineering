@@ -1292,6 +1292,10 @@ textarea {
   color: var(--ink-primary);
 }
 
+.quota-chip__budget {
+  opacity: 0.75;
+}
+
 .quota-chip--warn {
   background: var(--status-warn-bg);
   border-color: var(--status-warn-border);

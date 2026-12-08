@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { openGroup } from './group.mjs'
+import { openGroup, paceBudgetPercent } from './group.mjs'
 import { rosterFor } from './state.mjs'
 
 // 零模型：注入适配器与注入额度，不启动任何原生成员。
@@ -112,6 +112,43 @@ test('autonomous talk pauses when real quota is unknown or at the limit, but the
     const guards = messages().flatMap(message => message.guard_events ?? [])
     assert.ok(guards.some(event => event.kind === 'resource_paused'), '暂停原因记录在消息上')
   }
+})
+
+test('the default budget follows how much of each quota window has passed (甲 2026-12-08)', () => {
+  const now = Date.parse('2026-12-08T12:00:00Z')
+  const hours = h => new Date(now + h * 60 * 60_000).toISOString()
+  // 5 小时窗口过了 2.5 小时 → 50%；周窗口过了 3.5 天 → 50%
+  assert.equal(paceBudgetPercent({ key: 'five_hour', resets_at: hours(2.5) }, now), 50)
+  assert.equal(paceBudgetPercent({ key: 'weekly', resets_at: hours(3.5 * 24) }, now), 50)
+  assert.equal(paceBudgetPercent({ key: 'five_hour', resets_at: hours(4) }, now), 20)
+  // 月窗口按日历月往回推
+  assert.equal(paceBudgetPercent({ key: 'monthly', resets_at: '2026-12-08T12:00:00Z' }, Date.parse('2026-11-23T12:00:00Z')), 50)
+  // 算不出就给 null，不猜：没有刷新时间、窗口种类不认识
+  assert.equal(paceBudgetPercent({ key: 'five_hour' }, now), null)
+  assert.equal(paceBudgetPercent({ key: 'daily', resets_at: hours(1) }, now), null)
+  // 刷新时间已过：整窗都算过去了
+  assert.equal(paceBudgetPercent({ key: 'five_hour', resets_at: hours(-1) }, now), 100)
+})
+
+test('autonomous talk pauses once usage runs ahead of the time-based budget, and resumes while it stays under', async t => {
+  const resetsIn = h => new Date(Date.now() + h * 60 * 60_000).toISOString()
+  // 5 小时窗口才过 1 小时（预算 20%），已用 30%：超前了，成员间不往下接
+  const ahead = { readQuota: async () => ({ status: 'allowed', observed_at: fresh(),
+    windows: [{ key: 'five_hour', used_percent: 30, resets_at: resetsIn(4) }] }) }
+  const paused = await setup(t, { quota: ahead, script: (_m, _p, _q, index) => `回复 ${index + 1}` })
+  paused.say('大家好')
+  await until(() => paused.turns.length >= 2)
+  await wait(80)
+  assert.equal(paused.turns.length, 2, '人类消息照常两人各回一次')
+  const guards = paused.messages().flatMap(message => message.guard_events ?? [])
+  assert.ok(guards.some(event => event.kind === 'resource_paused' && /超过按时间算的预算 20%/.test(event.reason)), '暂停原因写明预算')
+
+  // 同样过了 1 小时，已用 10%：在预算内，成员之间照常接话
+  const under = { readQuota: async () => ({ status: 'allowed', observed_at: fresh(),
+    windows: [{ key: 'five_hour', used_percent: 10, resets_at: resetsIn(4) }, { key: 'weekly', used_percent: 30, resets_at: resetsIn(84) }] }) }
+  const going = await setup(t, { quota: under, script: (_m, _p, _q, index) => index < 3 ? `回复 ${index + 1}` : null })
+  going.say('大家好')
+  await until(() => going.turns.length >= 3)
 })
 
 test('a new human message takes priority and stops the conversation already in progress', async t => {

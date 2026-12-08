@@ -230,10 +230,14 @@ function friendlyQuota(member) {
     .filter((w) => typeof w.used_percent === 'number')
     .map((w) => {
       const pct = Math.round(w.used_percent);
-      const level = pct >= 100 ? 'danger' : pct >= 90 ? 'warn' : 'ok';
+      // 自主活动预算：按窗口已过去的时间比例给（服务端算好；算不出时为 null，只按 90% 上限）
+      const budget = typeof w.budget_percent === 'number' ? Math.round(w.budget_percent) : null;
+      const ahead = budget !== null && w.used_percent > w.budget_percent;
+      const level = pct >= 100 ? 'danger' : pct >= 90 || ahead ? 'warn' : 'ok';
       return {
         label: QUOTA_WINDOW_LABELS[w.key] || w.key,
         percent: pct,
+        budget,
         level,
       };
     });
@@ -294,7 +298,10 @@ function renderMemberQuotaHtml(member) {
   const chipsHtml = quota.windows
     .map(
       (w) =>
-        `<span class="quota-chip quota-chip--${w.level}">${escapeHtml(w.label)} <strong>${w.percent}%</strong></span>`,
+        `<span class="quota-chip quota-chip--${w.level}" title="${escapeHtml(w.budget === null
+          ? '不知道这个窗口何时刷新，自主发言只按 90% 上限'
+          : '自主发言的预算按这个窗口已过去的时间算，已用超过它就暂停主动发言')}">${escapeHtml(w.label)} <strong>${w.percent}%</strong>${
+          w.budget === null ? '' : `<span class="quota-chip__budget"> / 预算 ${w.budget}%</span>`}</span>`,
     )
     .join('');
   return `

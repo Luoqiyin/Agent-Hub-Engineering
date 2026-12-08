@@ -3,10 +3,33 @@ import { join } from 'node:path'
 import { GroupData, GroupError, human, makeReply, makeOpening, maxMessages, memberAvailable, notFound, now, operator,
   parseSubmission, snapshot, submitMessage, visibleMessage, viewMessage } from './state.mjs'
 
-// 自主活动的资源边界：只用真实额度判断，任一窗口到这个比例就暂停该成员的自主发言（人类直接对话不受影响）
+// 自主活动的资源边界：只用真实额度判断，任一窗口到这个比例就暂停该成员的自主发言（人类直接对话不受影响）。
+// 这是硬上限；平时还受 paceBudgetPercent 的按时间预算约束。
 export const autonomyQuotaLimit = 90
 // 读数多旧就不再可信：额度模块正常约 3 分钟刷新一次，超过 15 分钟（约三轮都没刷新成功）按未知处理
 export const autonomyQuotaMaxAgeMs = 15 * 60_000
+
+/**
+ * 自主活动的默认预算：按额度窗口已过去的时间比例给（甲 2026-12-08 定）。
+ * 5 小时窗口过了 2.5 小时，预算就是 50%；周窗口过了 3.5 天，也是 50%。
+ * 「已用」是该账号在这个窗口里的真实总用量（含用户自己直接用的），超过预算就暂停自主发言，
+ * 人类直接发话不受影响。读不到刷新时间、或窗口长度未知时算不出预算，只按 autonomyQuotaLimit 上限（N14 §5.1）。
+ * @returns {number | null} 0–100，保留一位小数
+ */
+export function paceBudgetPercent(window, nowMs = Date.now()) {
+  const reset = Date.parse(window?.resets_at ?? '')
+  if (!Number.isFinite(reset)) return null
+  let start
+  if (window.key === 'five_hour') start = reset - 5 * 60 * 60_000
+  else if (window.key === 'weekly') start = reset - 7 * 24 * 60 * 60_000
+  else if (window.key === 'monthly') {
+    const at = new Date(reset)
+    at.setMonth(at.getMonth() - 1)
+    start = at.getTime()
+  } else return null
+  const passed = Math.min(1, Math.max(0, (nowMs - start) / (reset - start)))
+  return Math.round(passed * 1000) / 10
+}
 
 /**
  * quota：额度读取器，readQuota(platform) → { status, windows: [{ key, used_percent }], reason }。
@@ -178,7 +201,7 @@ export function openGroup({ directory, adapter, dataMode, roster, quota = null, 
   // ---------- 成员间接话与无人值守开新话题 ----------
   // 不设句数上限：成员自己决定接话、沉默、结束或开新话题（N01 C03、E03a）。
   // 成员之间接话不看无人值守开关：关闭开关不得吞掉合法接话（N19-V25）。开关只管安静时成员自己开新话题。
-  // 边界只有三样：真实额度（autonomyQuotaLimit）、人类优先、技术异常保护（N01 第 62 行、N02 B10）。
+  // 边界只有三样：真实额度（按时间算的预算 paceBudgetPercent 与硬上限 autonomyQuotaLimit）、人类优先、技术异常保护（N01 第 62 行、N02 B10）。
   let epoch = 0          // 人类每发一条就加一，进行中的成员对话见到变化即让路
   let idleTimer = null
   let idleDelay = idle.first
@@ -192,8 +215,10 @@ export function openGroup({ directory, adapter, dataMode, roster, quota = null, 
     let reading = null
     try { reading = await quota.readQuota(member.platform) } catch { reading = null }
     const verdict = judge(reading)
+    const nowMs = Date.now()
     readings.set(member.member_id, { source: reading?.source ?? null, observed_at: reading?.observed_at ?? null,
-      status: reading?.status ?? 'unknown', windows: reading?.windows ?? [], reason: reading?.reason ?? null,
+      status: reading?.status ?? 'unknown', reason: reading?.reason ?? null,
+      windows: (reading?.windows ?? []).map(window => ({ ...window, budget_percent: paceBudgetPercent(window, nowMs) })),
       autonomy_allowed: verdict.ok, autonomy_reason: verdict.ok ? null : verdict.reason })
     return verdict
   }
@@ -212,6 +237,12 @@ export function openGroup({ directory, adapter, dataMode, roster, quota = null, 
     const high = (reading.windows ?? []).find(window => Number(window.used_percent) >= autonomyQuotaLimit)
     const label = { five_hour: '5 小时', weekly: '每周', monthly: '每月' }[high?.key] ?? high?.key
     if (high) return { ok: false, reason: `${label}额度已用 ${Math.round(high.used_percent)}%` }
+    for (const window of reading.windows ?? []) {
+      const budget = paceBudgetPercent(window)
+      if (budget === null || !(Number(window.used_percent) > budget)) continue
+      const name = { five_hour: '5 小时', weekly: '每周', monthly: '每月' }[window.key] ?? window.key
+      return { ok: false, reason: `${name}额度已用 ${Math.round(window.used_percent)}%，超过按时间算的预算 ${Math.round(budget)}%` }
+    }
     const age = Date.now() - Date.parse(reading.observed_at ?? '')
     if (!Number.isFinite(age)) return { ok: false, reason: '额度读数没有读取时间，不能判断是否还有效' }
     if (age > autonomyQuotaMaxAgeMs) return { ok: false, reason: `额度读数已有 ${Math.round(age / 60_000)} 分钟没有更新` }

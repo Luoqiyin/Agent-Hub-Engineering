@@ -36,7 +36,7 @@ function makeBaseMembers(overrides = {}) {
         evidence_level: 'SIMULATED',
       },
       availability: 'available',
-      availability_reason: '模拟原生会话已连通（非实测）',
+      availability_reason: '演示成员在线（未连接真实会话）',
       last_observed_at: '2026-12-07T00:32:00+08:00',
     },
     {
@@ -53,7 +53,7 @@ function makeBaseMembers(overrides = {}) {
         evidence_level: 'SIMULATED',
       },
       availability: 'available',
-      availability_reason: '模拟原生会话已连通（非实测）',
+      availability_reason: '演示成员在线（未连接真实会话）',
       last_observed_at: '2026-12-07T00:32:00+08:00',
     },
   ];
@@ -357,7 +357,7 @@ export const SCENARIOS = [
               {
                 guard_id: 'grd_203_01',
                 kind: 'background_derivation_blocked',
-                summary: '已拦截 1 次无边界后台持续派生（依据：无人值守已关闭且无新增预算授权）；当前公共群正常对话不受影响。',
+                summary: '已拦住 1 次超出范围的后台连续发言（已关闭安静时主动发言，且未额外放开预算）；你现在的正常聊天不受影响。',
                 observed_at: '2026-12-07T00:24:28+08:00',
               },
             ],
@@ -382,7 +382,7 @@ export const SCENARIOS = [
         members: makeBaseMembers({
           mem_bizai: {
             availability: 'unreachable',
-            availability_reason: 'Codex 原生进程未启动或连接已断开（模拟）',
+            availability_reason: '演示成员当前暂不可用（进程未启动或连接已断开）',
             last_observed_at: '2026-12-07T00:27:00+08:00',
           },
         }),
@@ -491,12 +491,12 @@ export const SCENARIOS = [
         members: makeBaseMembers({
           mem_shenbai: {
             availability: 'unreachable',
-            availability_reason: 'DSH 本地会话已停止或网络断连（模拟）',
+            availability_reason: '演示成员当前暂不可用（本地会话已停止）',
             last_observed_at: '2026-12-07T00:29:10+08:00',
           },
           mem_bizai: {
             availability: 'unreachable',
-            availability_reason: 'Codex 原生通道不可达（模拟）',
+            availability_reason: '演示成员当前暂不可用（连接已断开）',
             last_observed_at: '2026-12-07T00:29:10+08:00',
           },
         }),
@@ -669,7 +669,7 @@ export const SCENARIOS = [
               {
                 guard_id: 'grd_502_01',
                 kind: 'audience_existence_protection',
-                summary: '依据 AH-01 CONTRACT.md & N20-V04：无权读者与对象不存在的读模型响应一致；不连坐清除同群其余获准历史。',
+                summary: '权限边界保护：无权读者看不到这条消息和指向它的引用，也不会影响群里其他公开消息。',
                 observed_at: '2026-12-07T00:14:00+08:00',
               },
             ],
@@ -711,6 +711,24 @@ export const SCENARIOS = [
             guard_events: [],
           },
         ],
+      };
+    },
+  },
+
+  {
+    id: 's6_fresh_install',
+    name: 'S6 · 开源首装空群（尚未接入成员）',
+    shortDesc: '首次打开本机公共群、还没有接入任何 AI 成员时的空群引导状态，不含人设入口。',
+    build() {
+      return {
+        group_id: 'public_group_main',
+        title: '唯一公共群',
+        host_id: 'host_local_primary',
+        data_mode: 'mock',
+        unattended_proactive_enabled: false,
+        authority_version: 1,
+        members: [makeBaseMembers()[0]],
+        messages: [],
       };
     },
   },

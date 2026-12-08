@@ -38,17 +38,17 @@ export const AVAILABILITY_LABELS = {
 };
 
 export const HISTORICAL_SAMPLE_AVAILABILITY_LABELS = {
-  available: '该次样本已实证（非实时）',
-  unreachable: '该次样本不可达',
-  degraded: '该次样本局部受限',
-  unknown: '该次样本未实测（待验）',
+  available: '当时在线（历史记录）',
+  unreachable: '当时暂不可用（历史记录）',
+  degraded: '当时部分受限（历史记录）',
+  unknown: '当时待确认（历史记录）',
 };
 
 export const SIM_AVAILABILITY_LABELS = {
-  available: '原生已连通（模拟）',
-  unreachable: '不可达（模拟）',
-  degraded: '局部受限（模拟）',
-  unknown: '状态未知（模拟）',
+  available: '在线（演示）',
+  unreachable: '暂不可用（演示）',
+  degraded: '部分受限（演示）',
+  unknown: '待确认（演示）',
 };
 
 export const OUTCOME_KIND = {
@@ -74,18 +74,18 @@ export const OUTCOME_LABELS = {
 };
 
 export const AH01_RECEIPT_LABELS = {
-  hub_registered: '中枢已登记',
-  attempt_reserved: '原尝试已预约',
-  native_received: '原生会话已收件',
-  native_output: '原生输出已回流',
-  native_accepted: '成员明确接责',
+  hub_registered: '已记录到公共群',
+  attempt_reserved: '已安排发给成员',
+  native_received: '成员已收到',
+  native_output: '成员已回复',
+  native_accepted: '成员已接手',
   responsibility_effective: '责任已生效',
-  observation_disconnected: '观察通道断连（保留未知）',
-  scope_changed: '授权/范围已变更',
-  effect_committed: '受控写入已落盘',
-  artifact_returned: '产物已交回',
-  technical_check: '技术检查已记录',
-  effect_blocked: '受控写入点已拒绝',
+  observation_disconnected: '连接断开，结果暂未确认',
+  scope_changed: '范围已变更',
+  effect_committed: '已完成受控写入',
+  artifact_returned: '结果已交回',
+  technical_check: '已完成检查',
+  effect_blocked: '已被规则拦截',
 };
 
 export const HOST_STATUS_LABELS = {
@@ -144,6 +144,14 @@ export function computeReadiness(members, dataMode = DATA_MODE.MOCK, snapshotMet
           : isSyntheticServer
             ? `1/${nativeMembers.length} 成员在线（联调）`
             : `1/${nativeMembers.length} 成员在线`,
+    };
+  }
+  if (nativeMembers.length === 0) {
+    return {
+      availableCount: 0,
+      totalNative: 0,
+      level: READINESS.DEGRADED_ZERO,
+      pillText: isMock ? '尚未接入成员（演示）' : '尚未接入成员',
     };
   }
   return {

@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { budgetPercentFor, detectedAccountCount, openGroup, paceBudgetPercent, parseQuietHours, quietRemainingMs } from './group.mjs'
+import { budgetPercentFor, detectedAccountCount, openGroup, paceBudgetPercent, parseAutonomy, parseNames, parseQuietHours, quietRemainingMs } from './group.mjs'
 import { budgetStart } from './quota.mjs'
 import { rosterFor } from './state.mjs'
 
@@ -436,4 +436,181 @@ test('成员卡的窗口标出起点来源：接口给的写「起点来自接�
   const card = group.snapshot().members.find(member => member.member_id === 'mem_shenbai').quota
   assert.equal(card.windows[0].start_source_label, '起点为推算')
   assert.equal(card.windows[1].start_source_label, '起点来自接口')
+})
+
+// ── 设置项后端（甲 12-08：这些都要能在界面里改，不写死在代码里）──
+
+const oneAccount = (used) => ({
+  status: 'allowed', observed_at: fresh(), accounts_detected: 1, accounts_in_config: 1, accounts_ended: 0,
+  monthly_used_total: used, monthly_current: used, monthly_anchor: 'go-a',
+  accounts: [{ id: 'go-a', fingerprint: 'aaaa1111', current: true, ok: true, ended: false,
+    windows: [monthAhead(used)], reason: null, status_label: null }],
+  windows: [monthAhead(used)],
+})
+
+test('硬上限改成 70，用到 75% 就暂停（默认 90 时不暂停）', async t => {
+  // cap_only 只按上限判，先把时间预算排除掉，单独验上限
+  const loose = await setup(t, { quota: { readQuota: async () => oneAccount(75) },
+    script: (_m, _p, _q, i) => i < 4 ? `回复 ${i + 1}` : null })
+  loose.group.controls({ autonomy: { budget_mode: 'cap_only' } })
+  loose.say('大家好')
+  await until(() => loose.turns.length >= 3)
+  assert.ok(loose.turns.length >= 3, '默认上限 90 ⇒ 75% 不暂停')
+
+  const strict = await setup(t, { quota: { readQuota: async () => oneAccount(75) }, script: () => '回复' })
+  strict.group.controls({ autonomy: { budget_mode: 'cap_only', hard_cap_percent: 70 } })
+  strict.say('大家好')
+  await until(() => strict.turns.length >= 2)
+  await wait(80)
+  assert.equal(strict.turns.length, 2, '人类消息照常两人各回一次')
+  const guards = strict.messages().flatMap(message => message.guard_events ?? [])
+  assert.ok(guards.some(e => e.kind === 'resource_paused' && /每月额度已用 75%/.test(e.reason)),
+    '改成 70 后 75% 应命中硬上限')
+})
+
+test('budget_mode=cap_only 时不比时间预算；pace 下同一读数会暂停', async t => {
+  const total = 50   // 时间进度约 26% ⇒ pace 预算约 26%，50% 已超
+  const pace = await setup(t, { quota: { readQuota: async () => oneAccount(total) }, script: () => '回复' })
+  pace.say('大家好')
+  await until(() => pace.turns.length >= 2)
+  await wait(80)
+  const pausedPace = pace.messages().flatMap(m => m.guard_events ?? [])
+    .some(e => e.kind === 'resource_paused' && /超过按时间算的预算/.test(e.reason))
+  assert.ok(pausedPace, 'pace 模式下超预算要暂停')
+
+  const capOnly = await setup(t, { quota: { readQuota: async () => oneAccount(total) },
+    script: (_m, _p, _q, i) => i < 4 ? `回复 ${i + 1}` : null })
+  capOnly.group.controls({ autonomy: { budget_mode: 'cap_only' } })
+  capOnly.say('大家好')
+  await until(() => capOnly.turns.length >= 3)
+  assert.ok(capOnly.turns.length >= 3, 'cap_only 下同样的读数不暂停')
+})
+
+test('autonomy 越界值与非法字段被拒，并指出是哪个字段', async t => {
+  const { group } = await setup(t, { script: () => '回复' })
+  const bad = [
+    [{ hard_cap_percent: 49 }, 'autonomy.hard_cap_percent'],
+    [{ hard_cap_percent: 96 }, 'autonomy.hard_cap_percent'],
+    [{ hard_cap_percent: 70.5 }, 'autonomy.hard_cap_percent'],
+    [{ budget_mode: 'nope' }, 'autonomy.budget_mode'],
+    [{ budget_floor_percent: -1 }, 'autonomy.budget_floor_percent'],
+    [{ budget_floor_percent: 21 }, 'autonomy.budget_floor_percent'],
+    [{ stale_minutes: 4 }, 'autonomy.stale_minutes'],
+    [{ stale_minutes: 61 }, 'autonomy.stale_minutes'],
+    [{ idle_first_minutes: 1 }, 'autonomy.idle_first_minutes'],
+    [{ idle_first_minutes: 121 }, 'autonomy.idle_first_minutes'],
+    [{ idle_max_minutes: 1441 }, 'autonomy.idle_max_minutes'],
+    [{ made_up_field: 1 }, 'autonomy.made_up_field'],
+    [{ idle_first_minutes: 60, idle_max_minutes: 30 }, 'autonomy.idle_max_minutes'],
+  ]
+  for (const [patch, field] of bad) {
+    assert.throws(() => group.controls({ autonomy: patch }), (error) => {
+      assert.equal(error.message, 'invalid_autonomy')
+      assert.equal(error.field, field, `应指出字段 ${field}`)
+      return true
+    }, JSON.stringify(patch))
+  }
+  assert.throws(() => parseAutonomy(null), /invalid_autonomy/)
+  assert.throws(() => parseAutonomy([]), /invalid_autonomy/)
+})
+
+test('autonomy 传 null 恢复默认，且快照里能看到生效值与默认值', async t => {
+  const { group } = await setup(t, { script: () => '回复' })
+  const before = group.snapshot().settings
+  assert.equal(before.autonomy.hard_cap_percent, 90)
+  assert.equal(before.autonomy_defaults.hard_cap_percent, 90)
+
+  group.controls({ autonomy: { hard_cap_percent: 70, budget_mode: 'cap_only' } })
+  const changed = group.snapshot().settings
+  assert.equal(changed.autonomy.hard_cap_percent, 70)
+  assert.equal(changed.autonomy.budget_mode, 'cap_only')
+  assert.equal(changed.autonomy_defaults.hard_cap_percent, 90, '默认值不跟着变')
+
+  // 只给一项时其余字段保持
+  group.controls({ autonomy: { stale_minutes: 30 } })
+  const partly = group.snapshot().settings.autonomy
+  assert.equal(partly.stale_minutes, 30)
+  assert.equal(partly.hard_cap_percent, 70, '没传的字段不动')
+
+  group.controls({ autonomy: { hard_cap_percent: null } })
+  const restored = group.snapshot().settings.autonomy
+  assert.equal(restored.hard_cap_percent, 90, 'null 恢复默认')
+  assert.equal(restored.stale_minutes, 30, '别的字段不受影响')
+})
+
+test('改名字立即生效：快照、群聊提示词、点名解析都用新名字；历史消息的作者 ID 不变', async t => {
+  const { group, turns, say, messages } = await setup(t, {
+    script: (_m, _p, _q, i) => i < 2 ? `回复 ${i + 1}` : null })
+  say('大家好')
+  await until(() => turns.length >= 2)
+  const beforeIds = messages().map(message => message.author.member_id)
+  const beforeNames = messages().map(message => message.author.display_name)
+  const promptsBefore = turns.map(turn => turn.prompt).join('\n')
+  assert.match(promptsBefore, /深白/, '默认名进提示词')
+
+  group.controls({ names: { human: '我', members: { mem_shenbai: '小白' } } })
+  const snapshot = group.snapshot()
+  const shenbai = snapshot.members.find(member => member.member_id === 'mem_shenbai')
+  assert.equal(shenbai.display_name, '小白')
+  assert.equal(shenbai.avatar_char, '小', '头像取新名字第一个字')
+  const humanCard = snapshot.members.find(member => member.member_id === 'mem_jia')
+  assert.equal(humanCard.display_name, '我')
+  assert.equal(snapshot.settings.names.human, '我')
+  assert.deepEqual(snapshot.settings.names.members, { mem_shenbai: '小白' }, '只放改过的')
+
+  // 历史消息：作者 ID 与当时存下的名字都不变
+  assert.deepEqual(messages().map(message => message.author.member_id), beforeIds)
+  assert.deepEqual(messages().map(message => message.author.display_name), beforeNames, '历史里的名字不追溯改写')
+
+  // 新回合的提示词用新名字
+  const seen = turns.length
+  say('再聊一句')
+  await until(() => turns.length > seen)
+  const newPrompts = turns.slice(seen).map(turn => turn.prompt).join('\n')
+  assert.match(newPrompts, /小白/, '改名后提示词用新名字')
+  assert.doesNotMatch(newPrompts, /「深白」/, '旧名字不再出现在称呼里')
+
+  // 改动才加 revision
+  const rev = group.snapshot().authority_version
+  group.controls({ names: { members: { mem_shenbai: '小白' } } })
+  assert.equal(group.snapshot().authority_version, rev, '值没变不动 revision')
+})
+
+test('重名被拒（不分大小写，人类与成员之间也算），null 恢复默认名', async t => {
+  const { group } = await setup(t, { script: () => '回复' })
+  assert.throws(() => group.controls({ names: { members: { mem_shenbai: 'Claude' } } }), (error) => {
+    assert.equal(error.message, 'duplicate_name'); assert.equal(error.field, 'names.members.mem_shenbai'); return true
+  }, '与 Claude 重名')
+  assert.throws(() => group.controls({ names: { human: 'claude' } }), (error) => {
+    assert.equal(error.message, 'duplicate_name'); assert.equal(error.field, 'names.human'); return true
+  }, '大小写不敏感')
+  assert.throws(() => group.controls({ names: { members: { mem_shenbai: ' 小白 ' , mem_claude: '小白'} } }), (error) => {
+    assert.equal(error.message, 'duplicate_name'); return true
+  }, '去掉首尾空格后仍重名')
+  assert.throws(() => group.controls({ names: { members: { mem_shenbai: 'a@b' } } }), (error) => {
+    assert.equal(error.message, 'invalid_name'); assert.equal(error.field, 'names.members.mem_shenbai'); return true
+  }, '不能含 @')
+  assert.throws(() => group.controls({ names: { members: { mem_shenbai: '一二三四五六七八九十一二三四五六七八九十一' } } }), (error) => {
+    assert.equal(error.message, 'invalid_name'); return true
+  }, '超过 20 个字')
+  assert.throws(() => group.controls({ names: { members: { mem_ghost: '谁' } } }), (error) => {
+    assert.equal(error.message, 'invalid_name'); assert.equal(error.field, 'names.members.mem_ghost'); return true
+  }, '不存在的成员')
+
+  group.controls({ names: { members: { mem_shenbai: '小白' } } })
+  assert.equal(group.snapshot().members.find(m => m.member_id === 'mem_shenbai').display_name, '小白')
+  group.controls({ names: { members: { mem_shenbai: null } } })
+  assert.equal(group.snapshot().members.find(m => m.member_id === 'mem_shenbai').display_name, '深白',
+    'null 恢复默认名')
+  assert.deepEqual(group.snapshot().settings.names.members, {}, '恢复后不留在改名表里')
+})
+
+test('idle 等待时间跟着设置走（显式传入的仍优先，测试不受影响）', async t => {
+  const { group } = await setup(t, { script: () => '回复', idle: { first: 20, max: 40 } })
+  // 显式传 idle 时以传入值为准
+  assert.equal(group.snapshot().settings.autonomy.idle_first_minutes, 10, '设置里仍是默认 10')
+  group.controls({ autonomy: { idle_first_minutes: 7, idle_max_minutes: 90 } })
+  const s = group.snapshot().settings.autonomy
+  assert.equal(s.idle_first_minutes, 7)
+  assert.equal(s.idle_max_minutes, 90)
 })

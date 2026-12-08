@@ -142,7 +142,11 @@ export async function openGroupHost({ directory, adapter, token = randomBytes(24
       throw notFound()
     } catch (error) {
       if (res.destroyed) return
-      if (error instanceof GroupError) json(res, error.status, { error: error.message })
+      if (error instanceof GroupError) {
+        // 带上出错字段，界面据此高亮（不给出时与原来完全一致）
+        const payload = error.field ? { error: error.message, field: error.field } : { error: error.message }
+        json(res, error.status, payload)
+      }
       else { console.error(error.message); json(res, 500, { error: 'host_failure' }) }
     }
   })

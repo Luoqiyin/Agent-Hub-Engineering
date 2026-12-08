@@ -28,18 +28,67 @@ const key = /^[A-Za-z0-9_-]{1,100}$/
 export const maxMessages = 2000
 
 export class GroupError extends Error {
-  constructor(status, code) {
+  constructor(status, code, field = null) {
     super(code)
     this.status = status
+    if (field) this.field = field   // 出错的是哪个字段；界面据此高亮
   }
 }
 
 export const notFound = () => new GroupError(404, 'not_found')
 export const now = () => new Date().toISOString()
 
+// 自主发言参数的默认值（甲 12-08：这些都要能在界面里改，不写死在代码里）。
+// 群状态里的 state.autonomy 只存改过的字段，null 表示恢复默认。
+export const autonomyDefaults = Object.freeze({
+  hard_cap_percent: 90,        // 任一窗口用到这个比例就暂停自主发言（50–95）
+  budget_mode: 'pace',         // pace 按时间进度给预算；cap_only 只看上限
+  budget_floor_percent: 5,     // 窗口刚刷新时的起步额度（0–20）
+  stale_minutes: 15,           // 读数超过多少分钟没更新就按未知处理（5–60）
+  idle_first_minutes: 10,      // 群里安静多久第一次给开新话题的机会（2–120）
+  idle_max_minutes: 240,       // 没人开口时间隔加倍的上限，不小于 idle_first（≤1440）
+})
+
+/** 生效的自主发言参数 = 默认值 + 群状态里的覆盖（null 视为没设）。 */
+export function autonomyOf(state) {
+  const out = { ...autonomyDefaults }
+  for (const [field, value] of Object.entries(state?.autonomy ?? {})) {
+    if (value === null || value === undefined) continue
+    out[field] = value
+  }
+  return out
+}
+
+/** 名字的第一个字做头像；空名不给头像。 */
+export const avatarOf = name => [...String(name ?? '').trim()][0] ?? null
+
+/** 某个人的生效名：改过就用改的，null 或没设就回落到默认名。 */
+export function nameOf(state, memberId) {
+  if (memberId === operator) {
+    const own = state?.names?.human
+    return typeof own === 'string' && own.trim() ? own : human.display_name
+  }
+  const own = state?.names?.members?.[memberId]
+  if (typeof own === 'string' && own.trim()) return own
+  const found = (state?.members ?? []).find(record => record.member_id === memberId)
+    ?? memberCatalog.find(record => record.member_id === memberId)
+  return found?.display_name ?? memberId
+}
+
+/** 快照与 controls 返回值里的 settings 块。names.members 只放用户改过的。 */
+export function settingsOf(state) {
+  return {
+    autonomy: autonomyOf(state),
+    autonomy_defaults: { ...autonomyDefaults },
+    names: { human: nameOf(state, operator), members: { ...(state?.names?.members ?? {}) } },
+  }
+}
+
 function initial(roster = nativeMembers) {
   return {
     revision: 1, enabled: false, launches: 0,
+    autonomy: {},                                  // 只存改过的自主发言参数
+    names: { human: null, members: {} },            // 只存改过的名字
     members: roster.map(member => ({ ...member, kind: 'native_agent',
       binding_revision: 0, session_ref: null, availability: 'unknown', checked_at: null, reason: '本次主机尚未完成原生往返' })),
     messages: [],
@@ -114,22 +163,28 @@ export function memberAvailable(state, member) {
 }
 
 export function snapshot(state, dataMode) {
-  const members = state.members.map(member => ({
-    member_id: member.member_id, display_name: member.display_name, kind: member.kind, avatar_char: member.avatar_char,
+  const members = state.members.map(member => {
+    const display = nameOf(state, member.member_id)   // 生效名：改过就用改的
+    return {
+    member_id: member.member_id, display_name: display, kind: member.kind, avatar_char: avatarOf(display),
     native_binding: { platform: member.platform, platform_label: member.platform_label, native_session_id: member.session_ref,
       binding_revision: member.binding_revision,
       evidence_level: member.availability === 'available' ? (dataMode === 'live' ? 'ROUNDTRIP_VERIFIED' : 'SIMULATED') : 'UNKNOWN' },
     availability: memberAvailable(state, member) ? 'available' : member.availability === 'available' ? 'degraded' : member.availability,
     availability_reason: member.reason,
     last_observed_at: member.checked_at,
-  }))
+    }
+  })
   const available = members.filter(member => member.availability === 'available').length
+  const humanName = nameOf(state, operator)
   return {
     group_id: groupId, title: '唯一公共群', host_id: 'ah01-isolated-host', data_mode: dataMode,
     available_native_count: available, required_native_for_v1: 2,
     readiness_level: available === 2 ? 'ready_multi' : available === 1 ? 'degraded_single' : 'degraded_zero',
     unattended_proactive_enabled: state.enabled, quiet_hours: state.quiet_hours ?? null,
-    authority_version: state.revision, members: [human, ...members],
+    authority_version: state.revision,
+    settings: settingsOf(state),
+    members: [{ ...human, display_name: humanName, avatar_char: avatarOf(humanName) }, ...members],
     messages: state.messages.filter(message => visibleMessage(state, message.id)).map(message => viewMessage(state, message)),
   }
 }

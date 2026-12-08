@@ -1,0 +1,445 @@
+{
+  "version": 1,
+  "hits": [
+    {
+      "file": "BASELINE.md",
+      "rule": "private-pattern",
+      "line": 3
+    },
+    {
+      "file": "ah01/evidence/e1-e3.json",
+      "rule": "uuid",
+      "line": 5
+    },
+    {
+      "file": "ah01/evidence/e1-e3.json",
+      "rule": "uuid",
+      "line": 8
+    },
+    {
+      "file": "ah01/evidence/e1-e3.json",
+      "rule": "uuid",
+      "line": 23
+    },
+    {
+      "file": "ah01/evidence/e1-e3.json",
+      "rule": "uuid",
+      "line": 46
+    },
+    {
+      "file": "ah01/evidence/e1-e3.json",
+      "rule": "uuid",
+      "line": 51
+    },
+    {
+      "file": "ah01/evidence/e1-e3.json",
+      "rule": "uuid",
+      "line": 56
+    },
+    {
+      "file": "ah01/evidence/e1-e3.json",
+      "rule": "uuid",
+      "line": 61
+    },
+    {
+      "file": "ah01/evidence/e1-e3.json",
+      "rule": "uuid",
+      "line": 66
+    },
+    {
+      "file": "ah01/evidence/e1-e3.json",
+      "rule": "uuid",
+      "line": 71
+    },
+    {
+      "file": "ah01/evidence/e1-e3.json",
+      "rule": "uuid",
+      "line": 76
+    },
+    {
+      "file": "ah01/evidence/e1-e3.json",
+      "rule": "uuid",
+      "line": 81
+    },
+    {
+      "file": "ah01/evidence/e1-e3.json",
+      "rule": "uuid",
+      "line": 86
+    },
+    {
+      "file": "ah01/evidence/e1-e3.json",
+      "rule": "uuid",
+      "line": 91
+    },
+    {
+      "file": "ah01/evidence/e1-e3.json",
+      "rule": "uuid",
+      "line": 96
+    },
+    {
+      "file": "ah01/evidence/e1-e3.json",
+      "rule": "uuid",
+      "line": 101
+    },
+    {
+      "file": "ah01/evidence/e1-e3.json",
+      "rule": "uuid",
+      "line": 107
+    },
+    {
+      "file": "ah01/evidence/e1-e3.json",
+      "rule": "uuid",
+      "line": 110
+    },
+    {
+      "file": "ah01/evidence/e1-e3.json",
+      "rule": "uuid",
+      "line": 125
+    },
+    {
+      "file": "ah01/evidence/e1-e3.json",
+      "rule": "uuid",
+      "line": 148
+    },
+    {
+      "file": "ah01/evidence/e1-e3.json",
+      "rule": "uuid",
+      "line": 153
+    },
+    {
+      "file": "ah01/evidence/e1-e3.json",
+      "rule": "uuid",
+      "line": 158
+    },
+    {
+      "file": "ah01/evidence/e1-e3.json",
+      "rule": "uuid",
+      "line": 163
+    },
+    {
+      "file": "ah01/evidence/e1-e3.json",
+      "rule": "uuid",
+      "line": 168
+    },
+    {
+      "file": "ah01/evidence/e1-e3.json",
+      "rule": "uuid",
+      "line": 173
+    },
+    {
+      "file": "ah01/evidence/e1-e3.json",
+      "rule": "uuid",
+      "line": 178
+    },
+    {
+      "file": "ah01/evidence/e1-e3.json",
+      "rule": "uuid",
+      "line": 183
+    },
+    {
+      "file": "ah01/evidence/e1-e3.json",
+      "rule": "uuid",
+      "line": 193
+    },
+    {
+      "file": "ah01/evidence/e1-e3.json",
+      "rule": "uuid",
+      "line": 198
+    },
+    {
+      "file": "docs/ah02/AH01-ADAPTER-MAPPING.md",
+      "rule": "uuid",
+      "line": 17
+    },
+    {
+      "file": "docs/ah02/AH01-ADAPTER-MAPPING.md",
+      "rule": "uuid",
+      "line": 18
+    },
+    {
+      "file": "docs/ah02/INTERACTION-SPEC.md",
+      "rule": "private-pattern",
+      "line": 4
+    },
+    {
+      "file": "docs/ah02/INTERACTION-SPEC.md",
+      "rule": "private-pattern",
+      "line": 5
+    },
+    {
+      "file": "group/claude-member.test.mjs",
+      "rule": "uuid",
+      "line": 85
+    },
+    {
+      "file": "group/claude-member.test.mjs",
+      "rule": "uuid",
+      "line": 103
+    },
+    {
+      "file": "group/claude-member.test.mjs",
+      "rule": "uuid",
+      "line": 130
+    },
+    {
+      "file": "group/evidence/f1-f3-02.json",
+      "rule": "uuid",
+      "line": 9
+    },
+    {
+      "file": "group/evidence/f1-f3-02.json",
+      "rule": "uuid",
+      "line": 20
+    },
+    {
+      "file": "group/evidence/f1-f3-02.json",
+      "rule": "uuid",
+      "line": 30
+    },
+    {
+      "file": "group/evidence/f1-f3-02.json",
+      "rule": "uuid",
+      "line": 41
+    },
+    {
+      "file": "group/evidence/f1-f3-02.json",
+      "rule": "uuid",
+      "line": 48
+    },
+    {
+      "file": "group/evidence/f1-f3-02.json",
+      "rule": "uuid",
+      "line": 57
+    },
+    {
+      "file": "group/evidence/f1-f3-02.json",
+      "rule": "uuid",
+      "line": 58
+    },
+    {
+      "file": "group/evidence/f1-f3-02.json",
+      "rule": "uuid",
+      "line": 59
+    },
+    {
+      "file": "group/evidence/f1-f3-02.json",
+      "rule": "uuid",
+      "line": 72
+    },
+    {
+      "file": "group/evidence/f1-f3-02.json",
+      "rule": "uuid",
+      "line": 85
+    },
+    {
+      "file": "group/evidence/f1-f3-02.json",
+      "rule": "uuid",
+      "line": 86
+    },
+    {
+      "file": "group/evidence/f1-f3-02.json",
+      "rule": "uuid",
+      "line": 87
+    },
+    {
+      "file": "group/evidence/f1-f3-02.json",
+      "rule": "uuid",
+      "line": 100
+    },
+    {
+      "file": "group/evidence/f1-f3-02.json",
+      "rule": "uuid",
+      "line": 113
+    },
+    {
+      "file": "group/evidence/f1-f3-02.json",
+      "rule": "uuid",
+      "line": 122
+    },
+    {
+      "file": "group/evidence/f1-f3-02.json",
+      "rule": "uuid",
+      "line": 123
+    },
+    {
+      "file": "group/evidence/f1-f3-02.json",
+      "rule": "uuid",
+      "line": 124
+    },
+    {
+      "file": "group/evidence/f1-f3-02.json",
+      "rule": "uuid",
+      "line": 137
+    },
+    {
+      "file": "group/evidence/f1-f3-02.json",
+      "rule": "uuid",
+      "line": 150
+    },
+    {
+      "file": "group/evidence/f1-f3-02.json",
+      "rule": "uuid",
+      "line": 151
+    },
+    {
+      "file": "group/evidence/f1-f3-02.json",
+      "rule": "uuid",
+      "line": 165
+    },
+    {
+      "file": "group/evidence/f1-f3-02.json",
+      "rule": "uuid",
+      "line": 178
+    },
+    {
+      "file": "group/evidence/f1-f3-02.json",
+      "rule": "uuid",
+      "line": 187
+    },
+    {
+      "file": "group/evidence/f1-f3-02.json",
+      "rule": "uuid",
+      "line": 188
+    },
+    {
+      "file": "group/evidence/f1-f3-02.json",
+      "rule": "uuid",
+      "line": 202
+    },
+    {
+      "file": "group/evidence/f1-f3-02.json",
+      "rule": "uuid",
+      "line": 215
+    },
+    {
+      "file": "group/evidence/f1-f3-02.json",
+      "rule": "uuid",
+      "line": 216
+    },
+    {
+      "file": "group/evidence/f1-f3-02.json",
+      "rule": "uuid",
+      "line": 247
+    },
+    {
+      "file": "group/evidence/f1-f3-02.json",
+      "rule": "uuid",
+      "line": 255
+    },
+    {
+      "file": "group/evidence/f1-f3-02.json",
+      "rule": "uuid",
+      "line": 259
+    },
+    {
+      "file": "group/evidence/f1-f3-02.json",
+      "rule": "uuid",
+      "line": 268
+    },
+    {
+      "file": "group/evidence/f1-f3-02.json",
+      "rule": "uuid",
+      "line": 269
+    },
+    {
+      "file": "group/evidence/f1-f3-02.json",
+      "rule": "uuid",
+      "line": 270
+    },
+    {
+      "file": "group/evidence/f1-f3-02.json",
+      "rule": "uuid",
+      "line": 283
+    },
+    {
+      "file": "group/evidence/f1-f3-02.json",
+      "rule": "uuid",
+      "line": 296
+    },
+    {
+      "file": "group/evidence/f1-f3-02.json",
+      "rule": "uuid",
+      "line": 321
+    },
+    {
+      "file": "group/evidence/f1-f3-02.json",
+      "rule": "uuid",
+      "line": 328
+    },
+    {
+      "file": "group/evidence/f1-f3-02.json",
+      "rule": "uuid",
+      "line": 332
+    },
+    {
+      "file": "group/evidence/f1-f3-02.json",
+      "rule": "uuid",
+      "line": 339
+    },
+    {
+      "file": "group/evidence/f1-f3-02.json",
+      "rule": "uuid",
+      "line": 345
+    },
+    {
+      "file": "group/evidence/f1-f3-02.json",
+      "rule": "uuid",
+      "line": 353
+    },
+    {
+      "file": "group/evidence/f1-f3-02.json",
+      "rule": "uuid",
+      "line": 368
+    },
+    {
+      "file": "group/evidence/f1-f3-02.json",
+      "rule": "uuid",
+      "line": 376
+    },
+    {
+      "file": "group/evidence/f1-f3-02.json",
+      "rule": "uuid",
+      "line": 391
+    },
+    {
+      "file": "group/evidence/f1-f3-02.json",
+      "rule": "uuid",
+      "line": 399
+    },
+    {
+      "file": "group/evidence/f1-f3-02.json",
+      "rule": "uuid",
+      "line": 414
+    },
+    {
+      "file": "group/evidence/f1-f3-02.json",
+      "rule": "uuid",
+      "line": 422
+    },
+    {
+      "file": "group/evidence/f1-f3-02.json",
+      "rule": "uuid",
+      "line": 437
+    },
+    {
+      "file": "group/evidence/joint-live-02.json",
+      "rule": "uuid",
+      "line": 14
+    },
+    {
+      "file": "group/quota.test.mjs",
+      "rule": "api-key-sk",
+      "line": 10
+    },
+    {
+      "file": "group/quota.test.mjs",
+      "rule": "api-key-sk",
+      "line": 493
+    },
+    {
+      "file": "group/quota.test.mjs",
+      "rule": "api-key-sk",
+      "line": 494
+    }
+  ]
+}

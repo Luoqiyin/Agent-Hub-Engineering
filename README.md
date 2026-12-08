@@ -38,3 +38,7 @@ Codex CLI 0.173.0-alpha.4.1，DSH 0.2.2-rc.5。四个真实回合成功。另一
 ## 许可证
 
 本仓库按 [Apache License 2.0](LICENSE) 发布。
+
+## 推送前检查
+
+提交前跑 `node tools/leak-check.mjs --staged`，推送前跑 `node tools/leak-check.mjs --range origin/main..HEAD`。检查本机路径、会话 ID、端口、邮箱与密钥形状；有新增命中就拦下。详见 [tools/README-leak-check.md](tools/README-leak-check.md)。

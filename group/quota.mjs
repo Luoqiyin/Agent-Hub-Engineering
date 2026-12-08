@@ -21,6 +21,7 @@
 //
 // ★ 不推定恢复：到了重置时间不等于已恢复，必须拿到新的真实读数才算（h3q9 QT03）。
 
+import { createHash } from 'node:crypto'
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { closeSync, openSync, readFileSync, readSync, readdirSync, statSync } from 'node:fs'
@@ -121,13 +122,22 @@ export function recordClaudeQuota(info, atMs = Date.now()) {
   return exportReading('claude', 'claude-stream-json', claudeReading, null)
 }
 
-function exportReading(platform, source, reading, reason) {
+function exportReading(platform, source, reading, reason, extra = {}) {
   return {
     platform, source, observed_at: reading.observed_at, status: reading.status,
-    windows: reading.windows.map(window => ({
-      key: window.key, used_percent: window.used_percent, resets_at: window.resets_at,
-    })),
+    windows: reading.windows.map(window => {
+      const start = budgetStart(window)
+      return {
+        key: window.key, used_percent: window.used_percent, resets_at: window.resets_at,
+        // 起点：接口给了就用接口的；没有就给推算值并标 derived（甲 2026-12-08）
+        starts_at: start.at === null ? null : new Date(start.at).toISOString(),
+        start_source: start.source,
+        // ★ 只收正数：Number(null) 会是 0，不能把「没给时长」记成 0 分钟
+        window_minutes: Number(window.window_minutes) > 0 ? Number(window.window_minutes) : null,
+      }
+    }),
     reason: reason ? scrub(reason) : null,
+    ...extra,   // 多账号信息；只放编号与短指纹，绝不放凭据
   }
 }
 
@@ -218,6 +228,8 @@ function claudeWindowsFromUsage(usage) {
       key,
       used_percent: percent,
       resets_at: secondsToIso(raw.resetsAt ?? raw.resets_at),
+      window_minutes: apiWindowMinutes(raw),
+      starts_at: apiWindowStart(raw),
       native_status: typeof raw.status === 'string' ? raw.status : null,
     })
   }
@@ -311,6 +323,9 @@ async function readCodexAppServerQuota(options) {
       key,
       used_percent: clampPercent(raw.usedPercent ?? raw.used_percent),
       resets_at: secondsToIso(raw.resetsAt ?? raw.resets_at),
+      // ★ 接口给了窗口时长就带上，预算起点用它算，不再按固定时长推算
+      window_minutes: apiWindowMinutes(raw),
+      starts_at: apiWindowStart(raw),
       native_status: null,
     })
   }
@@ -393,21 +408,155 @@ async function readDshQuota(options) {
     return unknown('dsh', (entry.error ?? '上次查询失败') + '（60 秒内不重复查询）')
   }
 
-  let subscription
+  let subscriptions
   try {
     // 生产走 native.mjs 的真实解析；测试可注入，避免依赖本机 DSH 安装
-    const resolveSubscription = options.resolveSubscription ?? (async () => {
+    const resolveSubscriptions = options.resolveSubscriptions ?? (async () => {
       // 延迟 import，避免 native.mjs ↔ quota.mjs 的静态循环依赖
-      const { resolveGoSubscription } = await import('../native.mjs')
-      return resolveGoSubscription()
+      const { resolveGoSubscriptions } = await import('../native.mjs')
+      return resolveGoSubscriptions()
     })
-    subscription = await resolveSubscription()
+    subscriptions = await resolveSubscriptions()
   } catch (error) {
-    const error_ = scrub(error?.message ?? String(error))
-    cache.set('dsh', { at: now(), reading: null, error: 'DSH 的 Go 订阅配置或本地凭据不可用：' + error_ })
-    return unknown('dsh', 'DSH 的 Go 订阅配置或本地凭据不可用：' + error_)
+    const reason = 'DSH 的 Go 订阅配置或本地凭据不可用：' + scrub(error?.message ?? String(error))
+    cache.set('dsh', { at: now(), reading: null, error: reason })
+    return unknown('dsh', reason)
+  }
+  if (!Array.isArray(subscriptions) || !subscriptions.length) {
+    const reason = '没有识别到可用的 opencode Go 账号'
+    cache.set('dsh', { at: now(), reading: null, error: reason })
+    return unknown('dsh', reason)
   }
 
+  const accounts = []
+  for (const subscription of subscriptions) accounts.push(await readOneGoAccount(subscription, fetchImpl))
+
+  const monthlyOf = account => account.windows.find(window => window.key === 'monthly') ?? null
+  const active = accounts.filter(account => account.ok)
+  // ★ 订阅已结束的账号不计入 N 与合计（甲 12-08 定）：续费后接口恢复 200，它会自动重新计入，不用改设置
+  const endedCount = accounts.filter(account => !account.ok && account.ended).length
+  const noSubscription = accounts.filter(account => !account.ok && !account.ended)
+  // 月份与 5 小时/每周都锚在「当前在用且可用」的那个账号上；当前账号不可用就退到第一个可用账号
+  const anchorAccount = accounts.find(account => account.current && account.ok) ?? active[0] ?? null
+  // ★ 合计只对可用账号求和，且必须所有可用账号都读得到；有 Ended 账号不影响合计
+  const monthlyTotal = noSubscription.length === 0 && active.length && active.every(account => monthlyOf(account))
+    ? Math.round(active.reduce((sum, account) => sum + (monthlyOf(account).used_percent ?? 0), 0) * 100) / 100
+    : null
+
+  const meta = {
+    accounts_detected: accounts.length - endedCount,  // N：计入预算的账号数（只排除订阅已结束的；读不到的仍在配置里）
+    accounts_in_config: accounts.length,        // 配置里一共识别到几个
+    accounts_ended: endedCount,
+    accounts_readable: active.length,
+    monthly_used_total: monthlyTotal,
+    monthly_anchor: anchorAccount && monthlyOf(anchorAccount) ? anchorAccount.id : null,
+    monthly_current: anchorAccount ? (monthlyOf(anchorAccount)?.used_percent ?? null) : null,
+    accounts: accounts.map(account => ({
+      id: account.id, fingerprint: account.fingerprint, current: account.current, ok: account.ok,
+      ended: account.ended, windows: account.windows,
+      reason: account.reason,
+      status_label: account.ended ? '订阅已结束' : account.ok ? null : '读不到',
+    })),
+  }
+
+  // 一个可用账号都没有：按未知暂停（订阅已结束的也说明白）
+  if (!active.length) {
+    const reason = noSubscription.length
+      ? '账号 ' + noSubscription.map(account => account.id).join('、') + ' 读不到：' + (noSubscription[0].reason ?? '读不到')
+      : '所有账号的订阅都已结束（' + endedCount + ' 个），没有可计入的额度'
+    cache.set('dsh', { at: now(), reading: null, error: reason })
+    return { ...unknown('dsh', reason), ...meta }
+  }
+  // 非「订阅已结束」的失败仍按未知处理，并说明是哪个；不把它当 0 算
+  if (noSubscription.length) {
+    const which = noSubscription.map(account => account.id).join('、')
+    const why = noSubscription[0].reason ?? '读不到'
+    const total = accounts.length
+    const reason = total === 1
+      ? '账号 ' + which + ' 读不到：' + why
+      : '识别到 ' + total + ' 个账号，其中 ' + which + ' 读不到：' + why
+    cache.set('dsh', { at: now(), reading: null, error: reason })
+    return { ...unknown('dsh', reason), ...meta }
+  }
+
+  // 5 小时与每周只看当前账号；月份用所有账号的合计，周期锚定当前（第一个）账号
+  const windows = anchorAccount.windows.filter(window => window.key !== 'monthly')
+  const anchor = monthlyOf(anchorAccount)
+  if (monthlyTotal !== null && anchor) {
+    windows.push({ key: 'monthly', used_percent: monthlyTotal, resets_at: anchor.resets_at,
+      native_status: active.some(account => monthlyOf(account)?.native_status === 'limited') ? 'limited' : null })
+  }
+  if (!windows.length) {
+    const reason = '用量接口返回里没有可识别的窗口'
+    cache.set('dsh', { at: now(), reading: null, error: reason })
+    return { ...unknown('dsh', reason), ...meta }
+  }
+
+  const reading = {
+    observed_at: new Date(now()).toISOString(),
+    windows,
+    status: windows.some(window => window.native_status === 'limited') ? 'limited' : statusOf(windows),
+  }
+  const result = exportReading('dsh', 'opencode-go-usage', reading, null, meta)
+  cache.set('dsh', { at: now(), reading: result, error: null })
+  return result
+}
+
+/** 接口有没有直接给窗口时长（分钟）：Codex 的 windowDurationMins / window_minutes。 */
+function apiWindowMinutes(raw) {
+  const n = Number(raw?.windowDurationMins ?? raw?.window_minutes ?? raw?.windowMinutes)
+  return Number.isFinite(n) && n > 0 ? n : null
+}
+
+/** 接口有没有直接给窗口起点（ISO 或秒）。目前三家都还没有，留好口子。 */
+function apiWindowStart(raw) {
+  const direct = raw?.startsAt ?? raw?.starts_at ?? raw?.windowStart ?? raw?.window_start
+  if (direct != null) {
+    const iso = secondsToIso(direct)
+    if (iso) return iso
+  }
+  return null
+}
+
+/**
+ * 窗口起点：优先用接口给的（起点，其次时长），都没有才按窗口种类推算。
+ * ★ 甲 2026-12-08：起点要用服务商给的最精确时间，不能自己推算；推算的必须标出来。
+ * @returns {{ at: number | null, source: 'api' | 'derived' | null }}
+ */
+export function budgetStart(window) {
+  const reset = Date.parse(window?.resets_at ?? '')
+  if (!Number.isFinite(reset)) return { at: null, source: null }
+  const given = Date.parse(window?.starts_at ?? '')
+  if (Number.isFinite(given) && given < reset) return { at: given, source: 'api' }
+  const minutes = Number(window?.window_minutes)
+  if (Number.isFinite(minutes) && minutes > 0) return { at: reset - minutes * 60_000, source: 'api' }
+  // 推算：月 = 刷新时间往前一个日历月；5 小时 / 周按固定时长
+  if (window?.key === 'five_hour') return { at: reset - 5 * 60 * 60_000, source: 'derived' }
+  if (window?.key === 'weekly') return { at: reset - 7 * 24 * 60 * 60_000, source: 'derived' }
+  if (window?.key === 'monthly') {
+    const at = new Date(reset)
+    at.setMonth(at.getMonth() - 1)
+    return { at: at.getTime(), source: 'derived' }
+  }
+  return { at: null, source: null }
+}
+
+/** 403 的回应体是否明确说「订阅已结束」（EntitlementError / subscription has ended）。读不到 body 或写法不同一律不认。 */
+async function saysSubscriptionEnded(response) {
+  if (typeof response.text !== 'function') return false
+  let text = ''
+  try { text = String(await response.text()) } catch { return false }
+  return /EntitlementError/i.test(text) || /subscription\s+has\s+ended/i.test(text)
+}
+
+/**
+ * 查一个 Go 订阅账号的用量。
+ * ★ 凭据只出现在请求头里；返回值只带编号与短指纹（凭据 sha256 前 8 位），不带凭据本身。
+ */
+async function readOneGoAccount(subscription, fetchImpl) {
+  const id = subscription.providerId ?? subscription.apiKeyEnv ?? '未命名账号'
+  const fingerprint = createHash('sha256').update(String(subscription.credential ?? '')).digest('hex').slice(0, 8)
+  const base = { id, fingerprint, current: Boolean(subscription.current), ok: false, ended: false, windows: [], reason: null }
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS)
   try {
@@ -418,17 +567,14 @@ async function readDshQuota(options) {
       signal: controller.signal,
     })
     if (!response.ok) {
-      const reason = '用量接口返回 ' + response.status
-      cache.set('dsh', { at: now(), reading: null, error: reason })
-      return unknown('dsh', reason)
+      // ★ 只有接口明确说「订阅已结束」才把账号排除（甲 12-08 定）：
+      //   网络错误、超时、其它非 200 一律按未知处理，绝不当成 0。
+      const ended = response.status === 403 && await saysSubscriptionEnded(response)
+      return { ...base, ended, reason: ended ? '订阅已结束（' + response.status + '）' : '用量接口返回 ' + response.status }
     }
     const body = await response.json()
     const usage = body?.usage ?? body?.data?.usage ?? null
-    if (!usage || typeof usage !== 'object') {
-      const reason = '用量接口返回里没有 usage 字段'
-      cache.set('dsh', { at: now(), reading: null, error: reason })
-      return unknown('dsh', reason)
-    }
+    if (!usage || typeof usage !== 'object') return { ...base, reason: '用量接口返回里没有 usage 字段' }
     const windows = []
     for (const [nativeKey, key] of Object.entries(DSH_WINDOWS)) {
       const raw = usage[nativeKey]
@@ -437,26 +583,16 @@ async function readDshQuota(options) {
         key,
         used_percent: clampPercent(raw.percent),
         resets_at: secondsToIso(raw.resetsAt ?? raw.resets_at),
+        window_minutes: apiWindowMinutes(raw),
+        starts_at: apiWindowStart(raw),
         native_status: typeof raw.status === 'string' ? raw.status : null,
       })
     }
-    if (!windows.length) {
-      const reason = '用量接口返回里没有可识别的窗口'
-      cache.set('dsh', { at: now(), reading: null, error: reason })
-      return unknown('dsh', reason)
-    }
-    const reading = {
-      observed_at: new Date(now()).toISOString(),
-      windows,
-      status: windows.some(window => window.native_status === 'limited') ? 'limited' : statusOf(windows),
-    }
-    const result = exportReading('dsh', 'opencode-go-usage', reading, null)
-    cache.set('dsh', { at: now(), reading: result, error: null })
-    return result
+    if (!windows.length) return { ...base, reason: '用量接口返回里没有可识别的窗口' }
+    return { ...base, ok: true, windows }
   } catch (error) {
-    const reason = '用量接口请求失败：' + scrub(error?.message ?? String(error))
-    cache.set('dsh', { at: now(), reading: null, error: reason })
-    return unknown('dsh', reason)
+    const reason = error?.name === 'AbortError' ? '用量接口超时' : scrub(error?.message ?? String(error))
+    return { ...base, reason }
   } finally {
     clearTimeout(timer)
   }
@@ -597,6 +733,8 @@ function readCodexRecordQuota(options) {
       key,
       used_percent: clampPercent(raw.used_percent),
       resets_at: secondsToIso(raw.resets_at),
+      window_minutes: apiWindowMinutes(raw),
+      starts_at: apiWindowStart(raw),
       native_status: null,
     })
   }

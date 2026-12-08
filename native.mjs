@@ -43,7 +43,78 @@ export function apply(ctx) {
  * 解析本机既有的 Go 订阅配置与凭据，供 DSH 启动和额度读取共用。
  * ★ 凭据只在本进程内存里返回；调用方不得写入日志、证据、返回值或错误消息，也不得转交其它服务商。
  */
+const LOOPBACK_HOSTS = ['127.0.0.1', 'localhost', '[::1]']
+
+/**
+ * 列出本机配置里所有指向 opencode Go 订阅代理的账号（回环 + /zen/go/v1）。
+ * ★ 数组第一项一定是当前在用的那个（agent-default-model 指向的 provider 排最前），其余按配置顺序。
+ * ★ 每项都过同一条回环校验：非回环、非 /zen/go/v1、带 query/hash/账号密码、环境变量名不合规一律不收。
+ *   当前账号不合法时照旧抛错（保持原行为）；其它账号不合法就没凭据就跳过，不影响当前账号。
+ * ★ 凭据只在内存里返回；调用方不得写入日志、证据、返回值或错误消息。
+ */
+export async function resolveGoSubscriptions() {
+  requireDshConfig()   // 缺项时在任何读取之前报错
+  const { load } = createRequire(join(dirname(modules), 'hub-pilot.cjs'))('js-yaml')
+  const profile = load(readFileSync(join(configuredDsh, 'profiles/desktop/cordis.patch.yml'), 'utf8'))
+  const route = profile.find(row => row.id === 'agent-default-model')?.config
+  const providers = profile.find(row => row.id === 'llm-pi-ai')?.config?.providers ?? {}
+  const currentId = route?.provider
+
+  const legal = provider => {
+    if (!provider || !provider.baseURL) return null
+    let base
+    try { base = new URL(provider.baseURL) } catch { return null }
+    if (base.protocol !== 'http:' || !LOOPBACK_HOSTS.includes(base.hostname)) return null
+    if (base.pathname.replace(/\/$/, '') !== '/zen/go/v1') return null
+    if (base.search || base.hash || base.username || base.password) return null
+    if (!/^[A-Z_][A-Z0-9_]*_API_KEY$/.test(provider.apiKeyEnv || '')) return null
+    return base
+  }
+
+  // 当前账号先判：它不合格就按原样报错，一个字节都不往下读
+  const currentProvider = providers[currentId]
+  const currentBase = legal(currentProvider)
+  const currentModel = currentProvider?.models?.find(item => item.id === route?.model)
+  if (!currentBase || !currentModel) {
+    throw Error('DSH 当前未配置本轮允许使用的既有 Go 订阅代理。没有启动模型回合。')
+  }
+
+  const { parseCredentialsDocument } = await import(pathToFileURL(join(modules, 'dsh-credentials-local/lib/index.js')).href)
+  const credentialFile = join(configuredDsh, '.credentials.yaml')
+  const refs = parseCredentialsDocument(readFileSync(credentialFile, 'utf8'), credentialFile).refs
+  const credentialFor = env => process.env[env] ?? refs.get(env)
+
+  const list = []
+  const take = (providerId, provider, base) => {
+    const credential = credentialFor(provider.apiKeyEnv)
+    if (!credential) return false
+    list.push({ providerId, apiKeyEnv: provider.apiKeyEnv, baseURL: base.href.replace(/\/$/, ''), credential,
+      current: providerId === currentId })
+    return true
+  }
+  if (!take(currentId, currentProvider, currentBase)) throw Error('找不到既有 Go 订阅的本地凭据。没有启动模型回合。')
+  list[0].provider = currentProvider
+  list[0].route = route
+  list[0].model = currentModel
+
+  for (const [providerId, provider] of Object.entries(providers)) {
+    if (providerId === currentId) continue
+    const base = legal(provider)
+    if (base) take(providerId, provider, base)   // 不合法或没凭据就跳过，不影响当前账号
+  }
+  return list
+}
+
 export async function resolveGoSubscription() {
+  const list = await resolveGoSubscriptions()
+  const current = list.find(item => item.current)
+  if (!current) throw Error('DSH 当前未配置本轮允许使用的既有 Go 订阅代理。没有启动模型回合。')
+  const { apiKeyEnv, baseURL, credential, provider, route, model } = current
+  return { baseURL, apiKeyEnv, credential, provider, route, model }
+}
+
+// 旧实现留档：逻辑已并入 resolveGoSubscriptions，保留这个名字只供 diff 对照，不再被引用
+async function legacyResolveGoSubscription() {
   requireDshConfig()   // 缺项时在任何读取之前报错
   const { load } = createRequire(join(dirname(modules), 'hub-pilot.cjs'))('js-yaml')
   const profile = load(readFileSync(join(configuredDsh, 'profiles/desktop/cordis.patch.yml'), 'utf8'))

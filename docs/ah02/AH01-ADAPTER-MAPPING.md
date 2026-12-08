@@ -11,7 +11,7 @@
 
 | 维度 | `e1-e3.json` 真实读数 | 前端严格映射表现 |
 |---|---|---|
-| 运行环境 | Windows 同一主机 · Node `v24.22.3` · DSH `0.2.2-rc.5` headless · `opencode2 / deepseek-v4.1-flash` | 展示真实环境与 `sourceCommit: 3a788193` |
+| 运行环境 | Windows 同一主机 · Node `v24.22.3` · DSH `0.2.2-rc.5` headless · Go 订阅代理 · `deepseek-v4.1-flash` | 展示真实环境与 `sourceCommit: 3a788193` |
 | 单原生实证成员 | `ah01-isolated-dsh`（原生收发与会话接续 `ROUNDTRIP_VERIFIED`；唤醒/停止/权限/用量 `PARTIAL`） | 顶栏标为 **`1/2 单成员实证 · 双成员待验`**（暖琥珀降级态，绝不报双成员达标） |
 | 第二原生候选 | `Codex CLI 0.174.0-alpha.17`（仅本机探测 `DETECTED`，未跑真实往返） | 诚实标为 **`待验 / 未知`（`DETECTED`）**，绝不给在线绿灯 |
 | 正例（E1/E2） | `actionId: 89191b9c-013a-4bce-b430-f74571ef6a86`，2 次尝试（`accept` `nativeSeq=8`、`produce` `nativeSeq=21`），13 条真实 UTC 回执（含 IPC `observation_disconnected` 后由同一尝试收回并提交 `effect_committed`、`artifactSha256: 853dc8ef…`、`technical_check: passed`） | 完整展示全部 13 条时间戳回执与 `attemptId / sessionSha256 / artifactSha256` |

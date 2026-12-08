@@ -11,7 +11,8 @@ const FAKE_KEY = 'sk-fake-0000000000000000000000000000000000000000'
 const BASE = 'http://proxy.test/zen/go/v1'
 
 function subscription() {
-  return { baseURL: BASE, apiKeyEnv: 'FAKE_API_KEY', credential: FAKE_KEY, provider: 'fake', model: 'fake-model' }
+  return { providerId: 'go-a', current: true,
+    baseURL: BASE, apiKeyEnv: 'FAKE_API_KEY', credential: FAKE_KEY, provider: 'fake', model: 'fake-model' }
 }
 
 function fakeFetch(handler) {
@@ -25,7 +26,9 @@ function fakeFetch(handler) {
 }
 
 function jsonResponse(status, body) {
-  return { ok: status >= 200 && status < 300, status, async json() { return body } }
+  const text = JSON.stringify(body ?? {})
+  return { ok: status >= 200 && status < 300, status,
+    async json() { return body }, async text() { return text } }
 }
 
 const RESETS = { rolling: 1796661000, weekly: 1797066000, monthly: 1799500000 }
@@ -37,7 +40,7 @@ test('dsh 走本机代理的用量接口，窗口归一化为 five_hour/weekly/m
     weekly: { percent: 11, resetsAt: RESETS.weekly },
     monthly: { percent: 46, resetsAt: RESETS.monthly },
   } }))
-  const quota = await readQuota('dsh', { fetchImpl, resolveSubscription: async () => subscription(), now: () => 1_000_000 })
+  const quota = await readQuota('dsh', { fetchImpl, resolveSubscriptions: async () => [subscription()], now: () => 1_000_000 })
 
   assert.equal(quota.platform, 'dsh')
   assert.equal(quota.status, 'allowed')
@@ -61,7 +64,7 @@ test('用量接口回 ISO 字符串的 resetsAt 也要认（真实接口实测�
     weekly: { status: 'ok', percent: 5, resetsAt: '2026-12-14T00:00:00.000Z' },
     monthly: { status: 'ok', percent: 47, resetsAt: '2026-12-30T13:07:42.000Z' },
   } }))
-  const quota = await readQuota('dsh', { fetchImpl, resolveSubscription: async () => subscription(), now: () => 7_000_000 })
+  const quota = await readQuota('dsh', { fetchImpl, resolveSubscriptions: async () => [subscription()], now: () => 7_000_000 })
   assert.equal(quota.status, 'allowed')
   assert.equal(quota.windows[0].resets_at, '2026-12-07T17:47:09.000Z')
   assert.equal(quota.windows[1].resets_at, '2026-12-14T00:00:00.000Z')
@@ -73,7 +76,7 @@ test('密钥不出现在返回值、原因和序列化结果里', async () => {
   const fetchImpl = fakeFetch(() => jsonResponse(200, { usage: {
     rolling: { percent: 10, resetsAt: RESETS.rolling },
   } }))
-  const quota = await readQuota('dsh', { fetchImpl, resolveSubscription: async () => subscription(), now: () => 2_000_000 })
+  const quota = await readQuota('dsh', { fetchImpl, resolveSubscriptions: async () => [subscription()], now: () => 2_000_000 })
   const serialized = JSON.stringify(quota)
   assert.equal(serialized.includes(FAKE_KEY), false, '返回值里不得出现密钥')
   assert.equal(serialized.includes('credential'), false, '返回值里不得出现凭据字段')
@@ -81,7 +84,7 @@ test('密钥不出现在返回值、原因和序列化结果里', async () => {
   // 失败路径同样不得泄密钥
   resetQuotaCacheForTest()
   const failing = fakeFetch(() => { throw Error('connect ECONNREFUSED ' + FAKE_KEY) })
-  const failed = await readQuota('dsh', { fetchImpl: failing, resolveSubscription: async () => subscription(), now: () => 3_000_000 })
+  const failed = await readQuota('dsh', { fetchImpl: failing, resolveSubscriptions: async () => [subscription()], now: () => 3_000_000 })
   assert.equal(failed.status, 'unknown')
   assert.equal(JSON.stringify(failed).includes(FAKE_KEY), false, '错误原因里不得出现密钥')
   assert.match(failed.reason, /已隐去/, '过长串应被隐去')
@@ -93,7 +96,7 @@ test('任一窗口到 100% 判 limited', async () => {
     rolling: { percent: 100, resetsAt: RESETS.rolling },
     weekly: { percent: 12, resetsAt: RESETS.weekly },
   } }))
-  const quota = await readQuota('dsh', { fetchImpl, resolveSubscription: async () => subscription(), now: () => 4_000_000 })
+  const quota = await readQuota('dsh', { fetchImpl, resolveSubscriptions: async () => [subscription()], now: () => 4_000_000 })
   assert.equal(quota.status, 'limited')
 })
 
@@ -101,7 +104,7 @@ test('3 分钟内不重复查；失败也不连续重试', async () => {
   resetQuotaCacheForTest()
   let clock = 10_000_000
   const failing = fakeFetch(() => jsonResponse(503, {}))
-  const options = { fetchImpl: failing, resolveSubscription: async () => subscription(), now: () => clock }
+  const options = { fetchImpl: failing, resolveSubscriptions: async () => [subscription()], now: () => clock }
 
   const first = await readQuota('dsh', options)
   const second = await readQuota('dsh', options)
@@ -163,7 +166,7 @@ test('取不到订阅配置时返回 unknown，不抛错', async () => {
   resetQuotaCacheForTest()
   const quota = await readQuota('dsh', {
     fetchImpl: fakeFetch(() => jsonResponse(200, {})),
-    resolveSubscription: async () => { throw Error('HUB_DSH_MODULES 未设置') },
+    resolveSubscriptions: async () => { throw Error('HUB_DSH_MODULES 未设置') },
     now: () => 6_000_000,
   })
   assert.equal(quota.status, 'unknown')
@@ -483,4 +486,212 @@ test('codex app-server 3 分钟内不重复起子进程', async () => {
   clock += 100_000
   await readQuota('codex', options)
   assert.equal(calls, 2, '过了 3 分钟应允许再起一次')
+})
+
+// ── 多账号：自动识别，月额度按账号数合计（甲 2026-12-08 定）──
+
+const KEY_A = 'sk-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+const KEY_B = 'sk-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
+
+function twoAccounts() {
+  return [
+    { providerId: 'go-a', apiKeyEnv: 'GO_A_API_KEY', baseURL: BASE, credential: KEY_A, current: true },
+    { providerId: 'go-b', apiKeyEnv: 'GO_B_API_KEY', baseURL: BASE, credential: KEY_B, current: false },
+  ]
+}
+
+// 两个账号打同一个代理地址，靠 Authorization 分流（真实情况也是这样）
+function byKey(map) {
+  return fakeFetch((url, init) => {
+    const auth = String(init?.headers?.authorization ?? '').replace('Bearer ', '')
+    const usage = map[auth]
+    return usage ? jsonResponse(200, { usage }) : jsonResponse(401, {})
+  })
+}
+
+test('识别到两个账号：月份取合计、周期锚定当前账号、5 小时与每周只看当前账号', async () => {
+  resetQuotaCacheForTest()
+  const fetchImpl = byKey({
+    [KEY_A]: { rolling: { percent: 30, resetsAt: RESETS.rolling }, weekly: { percent: 20, resetsAt: RESETS.weekly },
+      monthly: { percent: 40, resetsAt: RESETS.monthly } },
+    [KEY_B]: { rolling: { percent: 90, resetsAt: RESETS.rolling }, weekly: { percent: 80, resetsAt: RESETS.weekly },
+      monthly: { percent: 25, resetsAt: 1799600000 } },
+  })
+  const quota = await readQuota('dsh', { fetchImpl, resolveSubscriptions: async () => twoAccounts(), now: () => 1_000_000 })
+
+  assert.equal(quota.accounts_detected, 2)
+  assert.equal(quota.accounts_readable, 2)
+  assert.equal(quota.monthly_used_total, 65, '合计月 = 40 + 25')
+  const monthly = quota.windows.find(window => window.key === 'monthly')
+  assert.equal(monthly.used_percent, 65, '月窗口用合计')
+  assert.equal(monthly.resets_at, new Date(RESETS.monthly * 1000).toISOString(), '月份周期锚定当前（第一个）账号，不用另一个账号的')
+  assert.equal(quota.monthly_anchor, 'go-a')
+  // 5 小时与每周只看当前账号：不是合计，也不是另一个账号的读数
+  assert.equal(quota.windows.find(window => window.key === 'five_hour').used_percent, 30)
+  assert.equal(quota.windows.find(window => window.key === 'weekly').used_percent, 20)
+  assert.deepEqual(quota.accounts.map(account => account.id), ['go-a', 'go-b'])
+  assert.equal(quota.accounts[0].current, true)
+  assert.equal(quota.accounts[1].current, false)
+  assert.equal(quota.accounts[0].fingerprint.length, 8, '只给短指纹')
+  assert.equal(fetchImpl.calls.length, 2, '两个账号各查一次')
+})
+
+test('某个账号读不到：按未知处理并点名是哪个，不把它当 0 算', async () => {
+  resetQuotaCacheForTest()
+  const fetchImpl = byKey({ [KEY_A]: { monthly: { percent: 40, resetsAt: RESETS.monthly } } })   // KEY_B → 401
+  const quota = await readQuota('dsh', { fetchImpl, resolveSubscriptions: async () => twoAccounts(), now: () => 2_000_000 })
+
+  assert.equal(quota.status, 'unknown')
+  assert.match(quota.reason, /go-b/, '要说清是哪个账号读不到')
+  assert.equal(quota.accounts_detected, 2)
+  assert.equal(quota.accounts_readable, 1)
+  assert.equal(quota.monthly_used_total, null, '缺一个账号就不给合计，不当 0')
+  assert.equal(quota.accounts[1].ok, false)
+})
+
+test('多账号时返回值、原因与序列化结果里都不含密钥', async () => {
+  resetQuotaCacheForTest()
+  const fetchImpl = byKey({ [KEY_A]: { monthly: { percent: 40, resetsAt: RESETS.monthly } } })
+  const quota = await readQuota('dsh', { fetchImpl, resolveSubscriptions: async () => twoAccounts(), now: () => 3_000_000 })
+  const serialized = JSON.stringify(quota)
+  for (const key of [KEY_A, KEY_B]) {
+    assert.equal(serialized.includes(key), false, '序列化结果里不得出现密钥')
+    assert.equal(String(quota.reason ?? '').includes(key), false, '原因里不得出现密钥')
+  }
+})
+
+test('只有一个账号时读数与原来一致', async () => {
+  resetQuotaCacheForTest()
+  const fetchImpl = byKey({ [KEY_A]: { rolling: { percent: 78, resetsAt: RESETS.rolling },
+    weekly: { percent: 11, resetsAt: RESETS.weekly }, monthly: { percent: 46, resetsAt: RESETS.monthly } } })
+  const quota = await readQuota('dsh', { fetchImpl, resolveSubscriptions: async () => [twoAccounts()[0]], now: () => 4_000_000 })
+
+  assert.equal(quota.accounts_detected, 1)
+  assert.equal(quota.status, 'allowed')
+  assert.equal(quota.monthly_used_total, 46)
+  assert.deepEqual(quota.windows.map(window => window.key), ['five_hour', 'weekly', 'monthly'])
+  assert.equal(quota.windows.find(window => window.key === 'monthly').used_percent, 46)
+  assert.equal(fetchImpl.calls.length, 1)
+})
+
+// ── 订阅已结束的账号不计入（甲 2026-12-08 定）──
+
+const ENTITLEMENT_ENDED = { type: 'error', error: { type: 'EntitlementError', message: 'Your subscription has ended.' } }
+
+// 两个账号打同一代理，靠 Authorization 分流；map 的值可以是 usage 对象，也可以是「要回的状态 + body」
+function byKeyStatus(map) {
+  return fakeFetch((url, init) => {
+    const auth = String(init?.headers?.authorization ?? '').replace('Bearer ', '')
+    const entry = map[auth]
+    if (!entry) return jsonResponse(401, {})
+    if (entry.status) return jsonResponse(entry.status, entry.body)
+    return jsonResponse(200, { usage: entry })
+  })
+}
+
+test('订阅已结束的账号不计入 N 与合计，卡上标出「订阅已结束」', async () => {
+  resetQuotaCacheForTest()
+  const fetchImpl = byKeyStatus({
+    [KEY_A]: { rolling: { percent: 30, resetsAt: RESETS.rolling }, weekly: { percent: 20, resetsAt: RESETS.weekly },
+      monthly: { percent: 40, resetsAt: RESETS.monthly } },
+    [KEY_B]: { status: 403, body: ENTITLEMENT_ENDED },
+  })
+  const quota = await readQuota('dsh', { fetchImpl, resolveSubscriptions: async () => twoAccounts(), now: () => 5_000_000 })
+
+  // 一个可用 ⇒ 照常给读数，不停摆
+  assert.equal(quota.status, 'allowed')
+  // 只排除订阅已结束的：N=1，但配置里确实识别到 2 个
+  assert.equal(quota.accounts_detected, 1, 'N 不含订阅已结束的账号')
+  assert.equal(quota.accounts_in_config, 2)
+  assert.equal(quota.accounts_ended, 1)
+  // 合计只算可用的那个
+  assert.equal(quota.monthly_used_total, 40)
+  assert.equal(quota.monthly_anchor, 'go-a')
+  // 卡上能看出是哪个、什么状态
+  const ended = quota.accounts.find(account => account.id === 'go-b')
+  assert.equal(ended.ended, true)
+  assert.equal(ended.status_label, '订阅已结束')
+  assert.match(String(ended.reason), /订阅已结束/)
+})
+
+test('403 但没写「订阅已结束」时仍按未知暂停，不准当已结束排除', async () => {
+  resetQuotaCacheForTest()
+  const fetchImpl = byKeyStatus({
+    [KEY_A]: { monthly: { percent: 40, resetsAt: RESETS.monthly } },
+    [KEY_B]: { status: 403, body: { type: 'error', error: { type: 'RateLimited', message: 'too many' } } },
+  })
+  const quota = await readQuota('dsh', { fetchImpl, resolveSubscriptions: async () => twoAccounts(), now: () => 6_000_000 })
+
+  assert.equal(quota.status, 'unknown', '说不清是不是订阅结束 ⇒ 按未知')
+  assert.equal(quota.accounts_ended, 0, '不能当成已结束排除')
+  assert.match(quota.reason, /go-b/, '要说清是哪个账号')
+  assert.equal(quota.monthly_used_total, null, '缺一个就不给合计')
+})
+
+test('500、超时这类暂时读不到仍按未知暂停', async () => {
+  resetQuotaCacheForTest()
+  const fiveHundred = byKeyStatus({
+    [KEY_A]: { monthly: { percent: 40, resetsAt: RESETS.monthly } },
+    [KEY_B]: { status: 500, body: { error: 'boom' } },
+  })
+  const a = await readQuota('dsh', { fetchImpl: fiveHundred, resolveSubscriptions: async () => twoAccounts(), now: () => 7_000_000 })
+  assert.equal(a.status, 'unknown')
+  assert.equal(a.accounts_ended, 0)
+  assert.match(a.reason, /go-b/)
+
+  // 超时：AbortError
+  resetQuotaCacheForTest()
+  const timingOut = fakeFetch((url, init) => {
+    const auth = String(init?.headers?.authorization ?? '').replace('Bearer ', '')
+    if (auth === KEY_A) return jsonResponse(200, { usage: { monthly: { percent: 40, resetsAt: RESETS.monthly } } })
+    const error = Error('aborted'); error.name = 'AbortError'; throw error
+  })
+  const b = await readQuota('dsh', { fetchImpl: timingOut, resolveSubscriptions: async () => twoAccounts(), now: () => 8_000_000 })
+  assert.equal(b.status, 'unknown')
+  assert.equal(b.accounts_ended, 0)
+  assert.match(String(b.reason), /go-b/)
+})
+
+test('续费后接口恢复 200，同一配置自动重新计入，不用改设置', async () => {
+  // 先：go-b 订阅已结束 ⇒ N=1
+  resetQuotaCacheForTest()
+  const before = await readQuota('dsh', { fetchImpl: byKeyStatus({
+    [KEY_A]: { monthly: { percent: 40, resetsAt: RESETS.monthly } },
+    [KEY_B]: { status: 403, body: ENTITLEMENT_ENDED },
+  }), resolveSubscriptions: async () => twoAccounts(), now: () => 9_000_000 })
+  assert.equal(before.accounts_detected, 1)
+  assert.equal(before.monthly_used_total, 40)
+
+  // 后：同一份账号清单，接口恢复 200 ⇒ N=2、合计含它
+  resetQuotaCacheForTest()
+  const after = await readQuota('dsh', { fetchImpl: byKeyStatus({
+    [KEY_A]: { monthly: { percent: 40, resetsAt: RESETS.monthly } },
+    [KEY_B]: { monthly: { percent: 25, resetsAt: 1799600000 } },
+  }), resolveSubscriptions: async () => twoAccounts(), now: () => 9_500_000 })
+  assert.equal(after.status, 'allowed')
+  assert.equal(after.accounts_detected, 2, '自动重新计入，不需要改任何设置')
+  assert.equal(after.accounts_ended, 0)
+  assert.equal(after.monthly_used_total, 65)
+})
+test('用量接口给了窗口时长时读数带上它、起点标 api；没给就标 derived', async () => {
+  resetQuotaCacheForTest()
+  const fetchImpl = byKey({ [KEY_A]: {
+    rolling: { percent: 30, resetsAt: RESETS.rolling, windowDurationMins: 180 },
+    weekly: { percent: 20, resetsAt: RESETS.weekly },
+    monthly: { percent: 40, resetsAt: RESETS.monthly },
+  } })
+  const quota = await readQuota('dsh', { fetchImpl, resolveSubscriptions: async () => [twoAccounts()[0]], now: () => 11_000_000 })
+
+  const hourly = quota.windows.find(window => window.key === 'five_hour')
+  assert.equal(hourly.window_minutes, 180, '接口给的时长要带上')
+  assert.equal(hourly.start_source, 'api')
+  assert.equal(hourly.starts_at, new Date(RESETS.rolling * 1000 - 180 * 60_000).toISOString(),
+    '起点 = 刷新时间 − 接口给的时长')
+
+  const weekly = quota.windows.find(window => window.key === 'weekly')
+  assert.equal(weekly.window_minutes, null)
+  assert.equal(weekly.start_source, 'derived', '没给时长就只能推算，并标出来')
+
+  const monthly = quota.windows.find(window => window.key === 'monthly')
+  assert.equal(monthly.start_source, 'derived')
 })

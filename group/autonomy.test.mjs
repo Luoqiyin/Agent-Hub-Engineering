@@ -3,7 +3,8 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { budgetPercentFor, openGroup, paceBudgetPercent, parseQuotaAccounts, parseQuietHours, quietRemainingMs } from './group.mjs'
+import { budgetPercentFor, detectedAccountCount, openGroup, paceBudgetPercent, parseQuietHours, quietRemainingMs } from './group.mjs'
+import { budgetStart } from './quota.mjs'
 import { rosterFor } from './state.mjs'
 
 // 零模型：注入适配器与注入额度，不启动任何原生成员。
@@ -265,104 +266,174 @@ test('member cards carry the latest real quota reading, or say it is unknown', a
   assert.equal(JSON.stringify(group.snapshot()).includes('Bearer'), false)
 })
 
-// ── 月额度按账号数算（甲 2026-12-08 定：深白两个 opencode 账号，月用量按两倍算）──
+// ── 月额度按自动识别的账号合计（甲 2026-12-08 定）──
 
-const monthlyAhead = () => ({
-  status: 'allowed', observed_at: fresh(),
-  // 月窗口已过约 26–27%，已用 50%：n=1 超预算，n=2 在预算内
-  windows: [{ key: 'monthly', used_percent: 50, resets_at: new Date(Date.now() + 22 * 24 * 60 * 60_000).toISOString() }],
-})
+const monthAhead = (used, days = 22) => ({ key: 'monthly', used_percent: used,
+  resets_at: new Date(Date.now() + days * 24 * 60 * 60_000).toISOString() })
 
-test('budgetPercentFor：只有月窗口按账号数放大，且不超过 100%', () => {
+test('budgetPercentFor：月窗口放大到 N×100%，其它窗口与账号数无关', () => {
   const now = Date.parse('2026-12-08T12:00:00Z')
-  const resetsAt = '2026-12-22T00:00:00Z'
-  const base = paceBudgetPercent({ key: 'monthly', resets_at: resetsAt }, now)
+  const month = { key: 'monthly', resets_at: '2026-12-22T00:00:00Z' }
+  const base = paceBudgetPercent(month, now)
   assert.ok(base !== null && base > 0 && base < 100, '前提：月预算算得出来')
-  assert.equal(budgetPercentFor({ key: 'monthly', resets_at: resetsAt }, 1, now), base, 'n=1 就是基准')
-  assert.equal(budgetPercentFor({ key: 'monthly', resets_at: resetsAt }, 2, now), Math.min(100, Math.round(base * 2 * 10) / 10))
-  assert.equal(budgetPercentFor({ key: 'monthly', resets_at: resetsAt }, 4, now), Math.min(100, Math.round(base * 4 * 10) / 10))
-  // 放满也不会超过 100
-  assert.ok(budgetPercentFor({ key: 'monthly', resets_at: resetsAt }, 4, now) <= 100)
-  // 5 小时与每周窗口不受账号数影响
+  assert.equal(budgetPercentFor(month, 1, now), base, 'N=1 就是基准')
+  assert.equal(budgetPercentFor(month, 2, now), Math.min(200, Math.round(base * 2 * 10) / 10))
+  assert.equal(budgetPercentFor(month, 4, now), Math.min(400, Math.round(base * 4 * 10) / 10))
+  // 5 小时与每周不受账号数影响
   const hourly = { key: 'five_hour', resets_at: new Date(now + 2.5 * 60 * 60_000).toISOString() }
   assert.equal(budgetPercentFor(hourly, 4, now), budgetPercentFor(hourly, 1, now))
-  // 算不出来仍是 null，不因为乘了账号数就变成数字
-  assert.equal(budgetPercentFor({ key: 'monthly' }, 2, now), null)
+  assert.equal(budgetPercentFor({ key: 'monthly' }, 2, now), null, '算不出来仍是 null')
+  // 识别到的账号数：脏数据一律按 1
+  assert.equal(detectedAccountCount(undefined), 1)
+  assert.equal(detectedAccountCount('x'), 1)
+  assert.equal(detectedAccountCount(0), 1)
+  assert.equal(detectedAccountCount(3), 3)
 })
 
-test('月用量 50%、时间进度约 26%：n=1 判超预算暂停，n=2 放行（甲 2026-12-08）', async t => {
-  // n=1：暂停
-  const one = await setup(t, { quota: { readQuota: async () => monthlyAhead() }, script: (_m, _p, _q, i) => `回复 ${i + 1}` })
-  one.say('大家好')
-  await until(() => one.turns.length >= 2)
+// 一份两账号读数：accounts[0] 是当前账号，合并后的月窗口是合计
+const twoAccounts = ({ total, currentMonthly }) => ({
+  status: 'allowed', observed_at: fresh(), accounts_detected: 2, accounts_readable: 2,
+  monthly_used_total: total, monthly_anchor: 'go-a',
+  accounts: [
+    { id: 'go-a', fingerprint: 'aaaa1111', current: true, ok: true, windows: [monthAhead(currentMonthly)] },
+    { id: 'go-b', fingerprint: 'bbbb2222', current: false, ok: true, windows: [monthAhead(total - currentMonthly)] },
+  ],
+  windows: [monthAhead(total)],
+})
+
+test('识别到两个账号：合计在预算内就接话，合计超预算就暂停并写明「合计」', async t => {
+  // 合计 50%，预算基准约 26%×2 ≈ 52% → 在预算内，成员之间照常接话
+  const under = await setup(t, { quota: { readQuota: async () => twoAccounts({ total: 50, currentMonthly: 30 }) },
+    script: (_m, _p, _q, i) => i < 4 ? `回复 ${i + 1}` : null })
+  under.say('大家好')
+  await until(() => under.turns.length >= 3)
+  assert.ok(under.turns.length >= 3, '合计在预算内时成员之间照常接话')
+
+  // 合计 70%，超预算 → 暂停；理由写成「每月合计」，免得和单账号读数混看
+  const over = await setup(t, { quota: { readQuota: async () => twoAccounts({ total: 70, currentMonthly: 30 }) },
+    script: (_m, _p, _q, i) => `回复 ${i + 1}` })
+  over.say('大家好')
+  await until(() => over.turns.length >= 2)
   await wait(80)
-  assert.equal(one.turns.length, 2, '人类消息照常两人各回一次')
-  const paused = one.messages().flatMap(m => m.guard_events ?? [])
-  assert.ok(paused.some(e => e.kind === 'resource_paused' && /每月额度已用 50%，超过按时间算的预算/.test(e.reason)), '暂停理由写明月预算')
-
-  // n=2：同一份读数改为放行，成员之间继续接话
-  const two = await setup(t, { quota: { readQuota: async () => monthlyAhead() }, script: (_m, _p, _q, i) => i < 4 ? `回复 ${i + 1}` : null })
-  two.group.controls({ quota_accounts: { mem_shenbai: 2, mem_claude: 2 } })
-  two.say('大家好')
-  await until(() => two.turns.length >= 3)
-  assert.ok(two.turns.length >= 3, 'n=2 时成员之间继续接话，不被月预算挡')
+  assert.equal(over.turns.length, 2, '人类发话照常两人各回一次')
+  const guards = over.messages().flatMap(message => message.guard_events ?? [])
+  assert.ok(guards.some(e => e.kind === 'resource_paused' && /每月合计已用 70%/.test(e.reason)), '合计超预算要写明合计')
 })
 
-test('账号数放大后仍受 90% 硬上限约束：月 91% 即使 n=2 也暂停', async t => {
-  const hot = { status: 'allowed', observed_at: fresh(),
-    windows: [{ key: 'monthly', used_percent: 91, resets_at: new Date(Date.now() + 22 * 24 * 60 * 60_000).toISOString() }] }
-  const group = await setup(t, { quota: { readQuota: async () => hot }, script: (_m, _p, _q, i) => `回复 ${i + 1}` })
-  group.group.controls({ quota_accounts: { mem_shenbai: 2, mem_claude: 2 } })
+test('当前账号自己到 91% 时按 90% 硬上限暂停，理由不是预算那条', async t => {
+  // 合计 95%，但当前账号自己 91% —— 硬上限只看当前账号
+  const group = await setup(t, { quota: { readQuota: async () => twoAccounts({ total: 95, currentMonthly: 91 }) },
+    script: (_m, _p, _q, i) => `回复 ${i + 1}` })
   group.say('大家好')
   await until(() => group.turns.length >= 2)
   await wait(80)
-  const guards = group.messages().flatMap(m => m.guard_events ?? [])
+  const guards = group.messages().flatMap(message => message.guard_events ?? [])
   const paused = guards.find(e => e.kind === 'resource_paused' && /每月额度已用 91%/.test(e.reason))
-  assert.ok(paused, '要被拦下')
-  // ★ 关键：必须是被 90% 硬上限拦住，不能是预算那条 —— 否则「硬上限不除以账号数」这条判据是恒真的
+  assert.ok(paused, '要被拦下，且用的是当前账号自己的 91%')
+  // ★ 必须命中硬上限：出现「超过按时间算的预算」就说明硬上限没按当前账号判，而预算按的是合计 95%
   assert.doesNotMatch(paused.reason, /超过按时间算的预算/,
-    '91% 应命中硬上限；若出现"超过按时间算的预算"说明硬上限根本没生效，是预算在挡')
+    '91% 应命中 90% 硬上限；出现预算字样说明硬上限没按当前账号读数判')
 })
 
-test('quota_accounts 非法值一律 400 invalid_quota_accounts', async t => {
-  const { group } = await setup(t, { script: () => '回复' })
-  for (const bad of [0, 5, 1.5, '2', null, true, [], ['mem_shenbai'], 'x']) {
-    assert.throws(() => group.controls({ quota_accounts: { mem_shenbai: bad } }), /invalid_quota_accounts/, `值 ${JSON.stringify(bad)} 应被拒`)
+test('某个账号读不到时按未知暂停，并说出是哪个账号', async t => {
+  const reading = {
+    status: 'unknown', observed_at: null, windows: [], accounts_detected: 2, accounts_readable: 1,
+    monthly_used_total: null,
+    reason: '识别到 2 个账号，其中 go-b 读不到：用量接口返回 401',
+    accounts: [
+      { id: 'go-a', fingerprint: 'aaaa1111', current: true, ok: true, windows: [monthAhead(30)] },
+      { id: 'go-b', fingerprint: 'bbbb2222', current: false, ok: false, windows: [], reason: '用量接口返回 401' },
+    ],
   }
-  assert.throws(() => group.controls({ quota_accounts: { mem_不存在: 2 } }), /invalid_quota_accounts/, '不存在的成员应被拒')
-  assert.throws(() => group.controls({ quota_accounts: 'nope' }), /invalid_quota_accounts/, '整体不是对象应被拒')
-  // 合法值不抛
-  group.controls({ quota_accounts: { mem_shenbai: 4 } })
+  const group = await setup(t, { quota: { readQuota: async () => reading }, script: (_m, _p, _q, i) => `回复 ${i + 1}` })
+  group.say('大家好')
+  await until(() => group.turns.length >= 2)
+  await wait(80)
+  const guards = group.messages().flatMap(message => message.guard_events ?? [])
+  const paused = guards.find(e => e.kind === 'resource_paused')
+  assert.ok(paused, '读不到就要暂停自主发言')
+  assert.match(paused.reason, /go-b/, '要说清是哪个账号读不到')
 })
 
-test('设成 1 就从快照里消失，且合并时不覆盖其他成员', async t => {
-  const { group } = await setup(t, { script: () => '回复' })
-  assert.deepEqual(group.snapshot().quota_accounts, {}, '缺省是空对象')
-  const v1 = group.snapshot().authority_version
-
-  group.controls({ quota_accounts: { mem_shenbai: 2 } })
-  assert.deepEqual(group.snapshot().quota_accounts, { mem_shenbai: 2 })
-  assert.ok(group.snapshot().authority_version > v1, '有变化时 revision 加一')
-
-  const v2 = group.snapshot().authority_version
-  group.controls({ quota_accounts: { mem_claude: 3 } })
-  assert.deepEqual(group.snapshot().quota_accounts, { mem_shenbai: 2, mem_claude: 3 }, '逐成员合并')
-  assert.ok(group.snapshot().authority_version > v2)
-
-  group.controls({ quota_accounts: { mem_shenbai: 1 } })
-  assert.deepEqual(group.snapshot().quota_accounts, { mem_claude: 3 }, '设 1 等于删掉这一项')
-
-  // 值没变就不加 revision
-  const v3 = group.snapshot().authority_version
-  group.controls({ quota_accounts: { mem_claude: 3 } })
-  assert.equal(group.snapshot().authority_version, v3, '没有变化不动 revision')
+test('只有一个账号时判定与原来一致，理由里不出现「合计」', async t => {
+  const reading = { status: 'allowed', observed_at: fresh(), accounts_detected: 1, accounts_readable: 1,
+    monthly_used_total: 50, monthly_anchor: 'go-a',
+    accounts: [{ id: 'go-a', fingerprint: 'aaaa1111', current: true, ok: true, windows: [monthAhead(50)] }],
+    windows: [monthAhead(50)] }
+  const group = await setup(t, { quota: { readQuota: async () => reading }, script: (_m, _p, _q, i) => `回复 ${i + 1}` })
+  group.say('大家好')
+  await until(() => group.turns.length >= 2)
+  await wait(80)
+  const guards = group.messages().flatMap(message => message.guard_events ?? [])
+  const paused = guards.find(e => e.kind === 'resource_paused' && /超过按时间算的预算/.test(e.reason))
+  assert.ok(paused, '单账号超预算照旧暂停')
+  assert.doesNotMatch(paused.reason, /合计/, '单账号不该出现「合计」字样')
 })
 
-test('parseQuotaAccounts 单独校验：只收 1–4 的整数与已知成员', () => {
-  const members = [{ member_id: 'mem_shenbai' }, { member_id: 'mem_claude' }]
-  assert.deepEqual(parseQuotaAccounts({ mem_shenbai: 2 }, members), { mem_shenbai: 2 })
-  assert.deepEqual(parseQuotaAccounts({ mem_shenbai: 1 }, members), { mem_shenbai: 1 }, '1 也原样返回，由调用方决定删')
-  assert.throws(() => parseQuotaAccounts({ mem_shenbai: 0 }, members), /invalid_quota_accounts/)
-  assert.throws(() => parseQuotaAccounts({ mem_shenbai: 5 }, members), /invalid_quota_accounts/)
-  assert.throws(() => parseQuotaAccounts({ mem_ghost: 2 }, members), /invalid_quota_accounts/)
+test('订阅已结束的账号被排除出 N 与合计，成员卡上标出「订阅已结束」', async t => {
+  // 配置里两个账号，其中一个订阅已结束 ⇒ N=1、合计只算可用那个
+  const reading = {
+    status: 'allowed', observed_at: fresh(),
+    accounts_detected: 1, accounts_in_config: 2, accounts_ended: 1, accounts_readable: 1,
+    monthly_used_total: 40, monthly_current: 40, monthly_anchor: 'go-a',
+    accounts: [
+      { id: 'go-a', fingerprint: 'aaaa1111', current: true, ok: true, ended: false,
+        windows: [monthAhead(40)], reason: null, status_label: null },
+      { id: 'go-b', fingerprint: 'bbbb2222', current: false, ok: false, ended: true,
+        windows: [], reason: '订阅已结束（403）', status_label: '订阅已结束' },
+    ],
+    windows: [monthAhead(40)],
+  }
+  const { group, say } = await setup(t, { quota: { readQuota: async () => reading }, script: () => '回复' })
+  say('大家好')
+  await until(() => group.snapshot().members.some(member => member.quota?.accounts_ended === 1))
+
+  const card = group.snapshot().members.find(member => member.member_id === 'mem_shenbai').quota
+  assert.equal(card.accounts_detected, 1, 'N 不含订阅已结束的账号')
+  assert.equal(card.accounts_in_config, 2, '但要让人知道配置里识别到 2 个')
+  assert.equal(card.accounts_ended, 1)
+  assert.equal(card.ended_accounts.length, 1)
+  assert.equal(card.ended_accounts[0].id, 'go-b')
+  assert.equal(card.ended_accounts[0].status_label, '订阅已结束', '卡上要标出「订阅已结束」')
+})
+
+// ── 窗口起点：接口给了就用接口的，没给才推算并标出来（甲 2026-12-08 定）──
+
+test('budgetStart：接口给起点优先于时长，两者都没有才推算并标 derived', () => {
+  const now = Date.parse('2026-12-08T12:00:00Z')
+  // ① 接口直接给起点
+  const withStart = { key: 'five_hour', resets_at: '2026-12-08T14:00:00Z', starts_at: '2026-12-08T10:30:00Z' }
+  assert.deepEqual(budgetStart(withStart), { at: Date.parse('2026-12-08T10:30:00Z'), source: 'api' })
+  // ② 接口给时长 3 小时（与推算的 5 小时不同）⇒ 预算必须按 3 小时算
+  const withDuration = { key: 'five_hour', resets_at: '2026-12-08T14:00:00Z', window_minutes: 180 }
+  assert.deepEqual(budgetStart(withDuration), { at: Date.parse('2026-12-08T11:00:00Z'), source: 'api' })
+  assert.equal(paceBudgetPercent(withDuration, now), 33.3, '已过 1h / 接口给的 3h')
+  // ③ 都没有 ⇒ 推算 5 小时，并标 derived
+  const derived = { key: 'five_hour', resets_at: '2026-12-08T14:00:00Z' }
+  assert.deepEqual(budgetStart(derived), { at: Date.parse('2026-12-08T09:00:00Z'), source: 'derived' })
+  assert.equal(paceBudgetPercent(derived, now), 60, '已过 3h / 推算的 5h')
+  // ④ 起点字段不合理（晚于刷新）就当没给，退回推算
+  const badStart = { key: 'five_hour', resets_at: '2026-12-08T14:00:00Z', starts_at: '2026-12-08T15:00:00Z' }
+  assert.equal(budgetStart(badStart).source, 'derived')
+  // ⑤ 算不出来就给 null
+  assert.deepEqual(budgetStart({ key: 'daily', resets_at: '2026-12-08T14:00:00Z' }), { at: null, source: null })
+  assert.deepEqual(budgetStart({ key: 'five_hour' }), { at: null, source: null })
+})
+
+test('成员卡的窗口标出起点来源：接口给的写「起点来自接口」，推算的写「起点为推算」', async t => {
+  const monthlyAhead2 = (minutes) => ({ key: 'monthly', used_percent: 10,
+    resets_at: new Date(Date.now() + 22 * 24 * 60 * 60_000).toISOString(), window_minutes: minutes,
+    start_source: minutes ? 'api' : 'derived' })
+  const reading = { status: 'allowed', observed_at: fresh(), accounts_detected: 1, accounts_in_config: 1,
+    accounts_ended: 0, monthly_used_total: 10, monthly_current: 10, monthly_anchor: 'go-a',
+    accounts: [{ id: 'go-a', fingerprint: 'aaaa1111', current: true, ok: true, ended: false,
+      windows: [monthlyAhead2(), monthlyAhead2(20160)], reason: null, status_label: null }],
+    windows: [monthlyAhead2(), { key: 'five_hour', used_percent: 5, resets_at: new Date(Date.now() + 3 * 60 * 60_000).toISOString(),
+      window_minutes: 180, start_source: 'api' }] }
+  const { group, say } = await setup(t, { quota: { readQuota: async () => reading }, script: () => '回复' })
+  say('大家好')
+  await until(() => group.snapshot().members.some(member => member.quota?.windows?.length === 2))
+  const card = group.snapshot().members.find(member => member.member_id === 'mem_shenbai').quota
+  assert.equal(card.windows[0].start_source_label, '起点为推算')
+  assert.equal(card.windows[1].start_source_label, '起点来自接口')
 })

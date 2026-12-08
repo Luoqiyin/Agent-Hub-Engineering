@@ -249,19 +249,24 @@ function friendlyQuota(member) {
       pauseText: '',
     };
   }
+  // 多账号（服务端自动识别）：月窗口是所有计入账号的合计，满额是 账号数 × 100%
+  const accountCount = typeof q.accounts_detected === 'number' && q.accounts_detected > 1 ? q.accounts_detected : 1;
   const windows = (q.windows || [])
     .filter((w) => typeof w.used_percent === 'number')
     .map((w) => {
       const pct = Math.round(w.used_percent);
+      const pooled = w.key === 'monthly' && accountCount > 1;
+      const full = pooled ? 100 * accountCount : 100;
       // 自主活动预算：按窗口已过去的时间比例给（服务端算好；算不出时为 null，只按 90% 上限）
       const budget = typeof w.budget_percent === 'number' ? Math.round(w.budget_percent) : null;
       const ahead = budget !== null && w.used_percent > w.budget_percent;
-      const level = pct >= 100 ? 'danger' : pct >= 90 || ahead ? 'warn' : 'ok';
+      const level = pct >= full ? 'danger' : (!pooled && pct >= 90) || ahead ? 'warn' : 'ok';
       return {
-        label: QUOTA_WINDOW_LABELS[w.key] || w.key,
+        label: pooled ? `${QUOTA_WINDOW_LABELS[w.key] || w.key}合计` : QUOTA_WINDOW_LABELS[w.key] || w.key,
         percent: pct,
         budget,
         level,
+        derivedStart: w.start_source === 'derived',
       };
     });
   // 读数超过 15 分钟按未知处理（与服务端判定同一口径）：旧数不当现在的余量显示（N14 §2、N16-V23）
@@ -315,6 +320,7 @@ function renderMemberQuotaHtml(member) {
         </div>
         <div class="member-quota__note">原因：${escapeHtml(quota.reason)}</div>
         ${quota.pauseText ? `<div class="member-quota__pause">${escapeHtml(quota.pauseText)}</div>` : ''}
+        ${renderQuotaSourceHtml(member, quota)}
       </div>
     `;
   }
@@ -323,7 +329,9 @@ function renderMemberQuotaHtml(member) {
       (w) =>
         `<span class="quota-chip quota-chip--${w.level}" title="${escapeHtml(w.budget === null
           ? '不知道这个窗口何时刷新，主动发言只按 90% 上限'
-          : '主动发言预算按这个窗口已过去的时间算，已用超过它就暂停主动发言')}">${escapeHtml(w.label)} <strong>${w.percent}%</strong>${
+          : `主动发言预算按这个窗口已过去的时间算，已用超过它就暂停主动发言。${w.derivedStart
+            ? '服务商没有给窗口起点，起点按刷新时间倒推。'
+            : '窗口起点来自服务商。'}`)}">${escapeHtml(w.label)} <strong>${w.percent}%</strong>${
           w.budget === null ? '' : `<span class="quota-chip__budget"> / 预算 ${w.budget}%</span>`}</span>`,
     )
     .join('');
@@ -336,30 +344,27 @@ function renderMemberQuotaHtml(member) {
       <div class="quota-chips">${chipsHtml}</div>
       ${quota.reason ? `<div class="member-quota__note">${escapeHtml(quota.reason)}</div>` : ''}
       ${quota.pauseText ? `<div class="member-quota__pause">${escapeHtml(quota.pauseText)}</div>` : ''}
-      ${renderQuotaAccountsHtml(member)}
+      ${renderQuotaSourceHtml(member, quota)}
     </div>
   `;
 }
 
-// 月额度按几个账号算（甲 12-08 定）：同一家有几个账号，月预算就放大几倍；90% 上限仍按当前账号的真实读数
-function renderQuotaAccountsHtml(member) {
-  const hasMonthly = (member.quota?.windows || []).some((w) => w.key === 'monthly');
-  if (!hasMonthly) return '';
-  const current = ui.snapshot.quota_accounts?.[member.member_id] || 1;
-  const editable = ui.mode === DATA_MODE.MOCK || (ui.mode === DATA_MODE.HTTP_LIVE && !ui.snapshot.service_unavailable);
-  const options = [1, 2, 3, 4]
-    .map((n) => `<option value="${n}" ${n === current ? 'selected' : ''}>${n} 个账号</option>`)
-    .join('');
-  return `
-    <div class="quota-accounts">
-      <label class="quota-accounts__row">
-        <span>月额度按</span>
-        <select data-quota-accounts="${escapeHtml(member.member_id)}" aria-label="${escapeHtml(member.display_name)}的月额度按几个账号算" ${editable ? '' : 'disabled'}>${options}</select>
-        <span>算</span>
-      </label>
-      <div class="member-quota__note">同一家服务有几个账号轮换用就选几个，月预算按倍数放宽。这里只读得到正在用的账号，换到另一个账号后请改回 1。</div>
-    </div>
-  `;
+// 额度来源（甲 12-08 定）：账号数由服务端自动识别，不手填；起点是推算的要标出来
+function renderQuotaSourceHtml(member, quota) {
+  const q = member.quota || {};
+  const lines = [];
+  const inConfig = typeof q.accounts_in_config === 'number' ? q.accounts_in_config : 0;
+  if (inConfig > 1 || (q.accounts_ended || 0) > 0) {
+    const counted = typeof q.accounts_detected === 'number' ? q.accounts_detected : inConfig;
+    const current = q.current_account?.id ? `，当前在用 ${q.current_account.id}` : '';
+    lines.push(`识别到 ${inConfig} 个账号，${counted} 个计入月额度${current}。月额度按各账号合计，满额为 ${counted * 100}%。`);
+    for (const ended of q.ended_accounts || []) {
+      lines.push(`${ended.id}：${ended.status_label || '订阅已结束'}，不计入；续费后自动计入。`);
+    }
+  }
+  const derived = (quota?.windows || []).filter((w) => w.derivedStart).map((w) => w.label);
+  if (derived.length) lines.push(`${derived.join('、')}的起点为推算：服务商没有给起点，按刷新时间倒推。`);
+  return lines.map((line) => `<div class="member-quota__note">${escapeHtml(line)}</div>`).join('');
 }
 
 function friendlyDeliveryReason(d) {
@@ -2313,21 +2318,6 @@ function bindEvents() {
   });
 
   els.inspectorDrawer.addEventListener('change', async (e) => {
-    const accountsSelect = e.target.closest?.('[data-quota-accounts]');
-    if (accountsSelect) {
-      const memberId = accountsSelect.dataset.quotaAccounts;
-      const n = Number(accountsSelect.value);
-      try {
-        if (ui.mode === DATA_MODE.MOCK) mockTransport.setQuotaAccounts(memberId, n);
-        else if (ui.mode === DATA_MODE.HTTP_LIVE && !ui.snapshot.service_unavailable) await liveTransport.setQuotaAccounts(memberId, n);
-        else return;
-        showToast(n === 1 ? '月额度改回按 1 个账号算' : `月额度改为按 ${n} 个账号算，下次读额度时生效`);
-      } catch (err) {
-        showToast(err.message);
-      }
-      renderAll({ scrollToBottom: false });
-      return;
-    }
     if (e.target.id === 'chk-unattended') {
       if (ui.mode === DATA_MODE.MOCK) {
         mockTransport.setUnattendedProactive(e.target.checked);

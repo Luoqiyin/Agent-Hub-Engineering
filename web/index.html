@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Agent 中枢 · 唯一公共群</title>
+  <link rel="stylesheet" href="./styles/tokens.css" />
+  <link rel="stylesheet" href="./styles/app.css" />
+</head>
+<body>
+  <div class="app-shell" id="app-shell">
+    <!-- 主工作区：左侧唯一公共群主画布 + 右侧可折叠详情抽屉 -->
+    <div class="workspace" id="workspace">
+      <main class="chat-stage" aria-label="唯一公共群主界面">
+        <!-- 顶栏：极简清晰，面向真人使用 -->
+        <header class="topbar" id="topbar">
+          <div class="topbar__identity">
+            <div class="space-mark" aria-hidden="true">枢</div>
+            <div>
+              <div class="topbar__title-row">
+                <h1 class="topbar__title" id="group-title">唯一公共群</h1>
+                <span class="host-tag" id="host-tag">本机公共群</span>
+              </div>
+              <p class="topbar__subtitle" id="group-subtitle">交流、陪伴与获准工作共用一个自然入口</p>
+            </div>
+          </div>
+
+          <div class="topbar__actions">
+            <button type="button" class="readiness-pill" id="readiness-pill" aria-label="查看成员状态"></button>
+            <button type="button" class="btn-subtle" id="btn-toggle-drawer" aria-expanded="true" aria-controls="inspector-drawer">
+              <span id="drawer-toggle-label">收起详情</span>
+            </button>
+          </div>
+        </header>
+
+        <!-- 状态提示区域（非模态，不遮挡对话与输入） -->
+        <div class="inline-notices" id="inline-notices" aria-live="polite"></div>
+
+        <!-- 主对话流 -->
+        <section class="message-stream" id="message-stream" aria-label="公共群消息历史" tabindex="0"></section>
+
+        <!-- 底部输入与草稿区 -->
+        <footer class="composer-wrap" aria-label="消息与本机草稿输入区">
+          <!-- 跳到最新：不在底部时出现；有新消息时只显示条数 -->
+          <button type="button" class="jump-latest hidden" id="jump-latest" aria-label="跳到最新消息">↓</button>
+          <!-- 排队待发的消息（独立在编辑区上方，与下方未点发送的草稿/引用清晰分界） -->
+          <div class="outbox hidden" id="outbox" role="region" aria-label="排队待发的消息" aria-live="polite"></div>
+
+          <!-- 当前草稿的受众条 + 快捷点名 -->
+          <div class="audience-bar">
+            <div class="audience-bar__target">
+              <span class="audience-dot" id="audience-dot" aria-hidden="true"></span>
+              <span class="audience-text" id="audience-preview">发送至：唯一公共群</span>
+            </div>
+            <div class="mention-chips" id="mention-chips" aria-label="快捷点名成员"></div>
+          </div>
+
+          <!-- 引用条（归属下方当前草稿，按需出现） -->
+          <div class="quote-bar hidden" id="quote-bar" role="region" aria-label="当前引用消息">
+            <div class="quote-bar__content">
+              <span class="quote-bar__label">引用 <strong id="quote-author"></strong>：</span>
+              <span class="quote-bar__excerpt" id="quote-excerpt"></span>
+            </div>
+            <button type="button" class="btn-icon-xs" id="btn-clear-quote" aria-label="取消引用">✕</button>
+          </div>
+
+          <!-- 输入框 -->
+          <div class="composer-box" id="composer-box">
+            <textarea
+              id="composer-input"
+              class="composer-input"
+              rows="2"
+              placeholder="在群里聊点什么，或输入 @名字 点名…（按 Enter 发送，Shift+Enter 换行）"
+              aria-label="输入消息或本机草稿"
+            ></textarea>
+            <div class="composer-footer">
+              <div class="draft-indicator" id="draft-indicator" aria-live="polite">
+                <span class="draft-dot" aria-hidden="true"></span>
+                <span id="draft-status-text">尚未输入</span>
+              </div>
+              <div class="composer-buttons">
+                <button type="button" class="btn-text-xs hidden" id="btn-clear-draft">清空草稿</button>
+                <button type="button" class="btn-secondary" id="btn-save-draft">仅存本机草稿</button>
+                <button type="button" class="btn-primary" id="btn-send">发送</button>
+              </div>
+            </div>
+          </div>
+          <p class="composer-footnote" id="composer-footnote">
+            按 Enter 或点击「发送」才会提交；草稿仅保存在本机浏览器，刷新不丢失，绝不会自动发出。
+          </p>
+        </footer>
+      </main>
+
+      <!-- 窄屏下抽屉背景遮罩（点击可关闭抽屉） -->
+      <div class="drawer-backdrop hidden" id="drawer-backdrop" aria-hidden="true"></div>
+
+      <!-- 右侧可折叠抽屉：按需查看成员状态、消息依据、范围说明及默认折叠的工程详情 -->
+      <aside class="inspector" id="inspector-drawer" aria-label="详情与依据抽屉">
+        <div class="inspector__tabs" role="tablist" aria-label="详情视图切换">
+          <button type="button" class="tab-btn is-active" role="tab" aria-selected="true" data-tab="members">成员状态</button>
+          <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="evidence">消息依据</button>
+          <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="scope">范围与简报</button>
+          <button type="button" class="btn-icon-xs inspector__close" id="btn-close-drawer" aria-label="关闭详情抽屉" title="关闭详情 (Esc)">✕</button>
+        </div>
+
+        <div class="inspector__body">
+          <!-- Tab 1: 成员状态 -->
+          <div class="tab-panel" id="panel-members" role="tabpanel"></div>
+          <!-- Tab 2: 消息依据 -->
+          <div class="tab-panel hidden" id="panel-evidence" role="tabpanel"></div>
+          <!-- Tab 3: 范围与简报 -->
+          <div class="tab-panel hidden" id="panel-scope" role="tabpanel"></div>
+
+          <!-- 默认折叠的工程详情：保留全部调试/验收控制与契约读数，不打扰日常真人界面 -->
+          <details class="eng-details" id="eng-details">
+            <summary class="eng-details__summary">工程详情</summary>
+            <div class="eng-details__body" id="source-banner" role="region" aria-label="工程数据来源与验收模式切换">
+              <div class="eng-status-row">
+                <span class="sim-pill" id="source-pill">模拟样本 · 仅验证界面与交互</span>
+              </div>
+              <p class="eng-note mono" id="source-note">当前为本地模拟数据，不代表真实连接。</p>
+              <div class="mode-switch" role="group" aria-label="切换数据来源模式">
+                <button type="button" id="btn-mode-mock" class="btn-ghost-xs is-active">模拟样本 S1–S5</button>
+                <button type="button" id="btn-mode-ah01" class="btn-ghost-xs">AH-01 单成员实证 (3a788193)</button>
+                <button type="button" id="btn-mode-live" class="btn-ghost-xs">v0.2 同源接驳</button>
+              </div>
+              <div class="eng-scenario-row">
+                <label class="sim-select-wrap" id="scenario-select-wrap" for="scenario-select">
+                  <span class="sim-select-label">验收场景</span>
+                  <select id="scenario-select" class="sim-select" aria-label="切换验收演示场景"></select>
+                </label>
+                <button type="button" id="btn-reset-scenario" class="btn-ghost-xs" title="重置当前模拟场景对话">重置样本</button>
+              </div>
+              <div id="eng-live-meta"></div>
+            </div>
+          </details>
+        </div>
+      </aside>
+    </div>
+  </div>
+
+  <!-- 轻量非阻塞提示 Toast（顶部居中，不遮挡发送按钮与抽屉） -->
+  <div class="toast-region" id="toast-region" aria-live="polite"></div>
+
+  <script type="module" src="./src/app.js"></script>
+</body>
+</html>

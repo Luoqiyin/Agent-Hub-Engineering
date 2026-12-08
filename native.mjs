@@ -5,9 +5,27 @@ import { dirname, join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { pathToFileURL } from 'node:url'
 import { atomicJson, hash, phasePlatform } from './hub.mjs'
+// Claude 回合里看到的 rate_limit_event 交给额度模块记住；group/quota.mjs 顶层只依赖 node 内置，不反向静态引本文件
+import { recordClaudeQuota } from './group/quota.mjs'
 
-const modules = process.env.HUB_DSH_MODULES || 'D:/DSH next/resources/app/node_modules/@deepseek-ai'
-const configuredDsh = process.env.HUB_DSH_SOURCE || 'D:/dsh/home'
+const modules = process.env.HUB_DSH_MODULES
+const configuredDsh = process.env.HUB_DSH_SOURCE
+
+/**
+ * DSH 原生启动所需的配置校验。
+ * 本仓是公开仓，不内置任何本机路径；两项必须由环境变量提供。
+ * 只在真正要启动 DSH 原生回合时调用（dshRuntime 顶部），
+ * 模块顶层不抛错——Codex 专用入口与离线 verify/status/recover 在未配置 DSH 时仍应可用。
+ */
+export function requireDshConfig() {
+  const missing = []
+  if (!modules) missing.push('HUB_DSH_MODULES = DSH 的 @deepseek-ai 模块目录（用于 dsh-base、dsh-credentials-local 与 dsh/lib/bin.js）')
+  if (!configuredDsh) missing.push('HUB_DSH_SOURCE = DSH 源目录（用于 profiles/desktop/cordis.patch.yml 与 .credentials.yaml）')
+  if (missing.length) {
+    throw Error('未配置 DSH 原生启动所需的环境变量，没有启动任何模型回合。请设置：\n  ' + missing.join('\n  '))
+  }
+  return { modules, configuredDsh }
+}
 
 const probeSource = `
 import { createHash } from 'node:crypto'
@@ -21,14 +39,20 @@ export function apply(ctx) {
 }
 `
 
-async function dshRuntime(directory) {
+/**
+ * 解析本机既有的 Go 订阅配置与凭据，供 DSH 启动和额度读取共用。
+ * ★ 凭据只在本进程内存里返回；调用方不得写入日志、证据、返回值或错误消息，也不得转交其它服务商。
+ */
+export async function resolveGoSubscription() {
+  requireDshConfig()   // 缺项时在任何读取之前报错
   const { load } = createRequire(join(dirname(modules), 'hub-pilot.cjs'))('js-yaml')
   const profile = load(readFileSync(join(configuredDsh, 'profiles/desktop/cordis.patch.yml'), 'utf8'))
   const route = profile.find(row => row.id === 'agent-default-model')?.config
   const provider = profile.find(row => row.id === 'llm-pi-ai')?.config?.providers?.[route?.provider]
   const model = provider?.models.find(item => item.id === route?.model)
   const base = provider && new URL(provider.baseURL)
-  if (!model || base?.origin !== 'http://127.0.0.1:8788' || base.pathname.replace(/\/$/, '') !== '/zen/go/v1' ||
+  // 只认本机回环上的 Go 订阅代理：订阅密钥只发给本机代理（端口由 DSH 自己的配置决定，不在代码里写死）
+  if (!model || base?.protocol !== 'http:' || !['127.0.0.1', 'localhost', '[::1]'].includes(base.hostname) || base.pathname.replace(/\/$/, '') !== '/zen/go/v1' ||
       base.search || base.hash || base.username || base.password || !/^[A-Z_][A-Z0-9_]*_API_KEY$/.test(provider.apiKeyEnv || '')) {
     throw Error('DSH 当前未配置本轮允许使用的既有 Go 订阅代理。没有启动模型回合。')
   }
@@ -37,6 +61,14 @@ async function dshRuntime(directory) {
   const credential = process.env[provider.apiKeyEnv] ??
     parseCredentialsDocument(readFileSync(credentialFile, 'utf8'), credentialFile).refs.get(provider.apiKeyEnv)
   if (!credential) throw Error('找不到既有 Go 订阅的本地凭据。没有启动模型回合。')
+  // 只回传调用方需要的字段；credential 由调用方负责不外泄
+  return { baseURL: base.href.replace(/\/$/, ''), apiKeyEnv: provider.apiKeyEnv, credential,
+    provider, route, model }
+}
+
+async function dshRuntime(directory) {
+  const subscription = await resolveGoSubscription()
+  const { provider, route, model, credential } = subscription
   const dshDirectory = join(directory, 'dsh-home')
   const testProfile = join(dshDirectory, 'profiles/headless')
   const probe = join(testProfile, 'node_modules/hub-pilot-probe')
@@ -76,13 +108,41 @@ function codexRuntime(cwd, session) {
   return { file: 'codex', args, env, runtime: { account: 'existing-chatgpt' } }
 }
 
-export async function nativeTurn(directory, attempt, prompt, notify = () => {}) {
+/**
+ * Claude Code 原生成员：命令行路径只从 HUB_CLAUDE_BIN 读取，本仓不内置本机路径。
+ * 会话按 Claude Code 默认配置保存，便于在 Claude 桌面应用里查看；
+ * 不加载用户设置、插件钩子和 MCP，内置工具全部关闭，权限提示一律拒绝。
+ */
+export function requireClaudeConfig() {
+  const file = process.env.HUB_CLAUDE_BIN
+  if (!file) throw Error('未配置 HUB_CLAUDE_BIN（Claude Code 命令行可执行文件），没有启动任何模型回合。')
+  return file
+}
+
+function claudeRuntime(cwd, session) {
+  const env = Object.fromEntries(Object.entries(process.env)
+    .filter(([name]) => /^(PATH|SYSTEMROOT|WINDIR|COMSPEC|TEMP|TMP|PATHEXT|USERPROFILE|APPDATA|LOCALAPPDATA|PROGRAMFILES|HOME)$/i.test(name)))
+  const args = ['-p', '--input-format', 'text', '--output-format', 'stream-json', '--verbose',
+    '--tools', '', '--strict-mcp-config', '--setting-sources', '', '--disable-slash-commands',
+    '--permission-mode', 'dontAsk', '--permission-prompts', 'none',
+    ...(session ? ['--resume', session] : [])]
+  // 会话目录在仓库工作树之内：关掉 CLAUDE.md、自动记忆和内置技能，成员不会读到项目或总控说明
+  Object.assign(env, { CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1', CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1',
+    CLAUDE_CODE_DISABLE_BUNDLED_SKILLS: '1', DISABLE_TELEMETRY: '1' })
+  return { file: requireClaudeConfig(), args, env, runtime: { account: 'existing-claude-login' } }
+}
+
+export async function nativeTurn(directory, attempt, prompt, notify = () => {}, platform = phasePlatform[attempt.phase]) {
   if (hash(prompt) !== attempt.prompt_hash) throw Error('待发提示和已登记回合不一致。')
-  const platform = phasePlatform[attempt.phase]
-  if (!platform) throw Error('不支持该回合。')
+  if (!['dsh', 'codex', 'claude'].includes(platform)) throw Error('不支持该回合。')
+  if (platform === 'claude') requireClaudeConfig()
+  // DSH 路径在建立任何目录之前先查配置，缺项时不留半成品、不启动子进程。
+  // Codex 路径不经过这里，未配置 DSH 时仍可用。
+  if (platform === 'dsh') requireDshConfig()
   const cwd = join(directory, platform + '-session')
   mkdirSync(cwd, { recursive: true })
-  const runtime = platform === 'dsh' ? await dshRuntime(directory) : codexRuntime(cwd, attempt.expected_session)
+  const runtime = platform === 'dsh' ? await dshRuntime(directory)
+    : platform === 'claude' ? claudeRuntime(cwd, attempt.expected_session) : codexRuntime(cwd, attempt.expected_session)
   if (platform === 'dsh') {
     if (attempt.expected_session) runtime.args.push('--session-id', attempt.expected_session)
     runtime.args.push('-')
@@ -90,6 +150,7 @@ export async function nativeTurn(directory, attempt, prompt, notify = () => {}) 
   const child = spawn(runtime.file, runtime.args, { cwd, env: runtime.env, windowsHide: true })
   const rows = []
   let stderr = '', session, text, nativeInput, terminal, forbiddenTool
+  let claudeQuota = null
   const base = { phase: attempt.phase, id: attempt.id, platform, promptHash: attempt.prompt_hash }
   child.stderr.setEncoding('utf8')
   child.stderr.on('data', part => { stderr = (stderr + part).slice(-12000) })
@@ -111,6 +172,23 @@ export async function nativeTurn(directory, attempt, prompt, notify = () => {}) 
         terminal = event.reason?.kind === 'completed'
       }
       if (event.type === 'tool_call') forbiddenTool = true
+    } else if (platform === 'claude') {
+      if (event.type === 'system' && event.subtype === 'init') {
+        session = event.session_id
+        if ((event.tools?.length ?? 0) > 0 || (event.mcp_servers?.length ?? 0) > 0) forbiddenTool = true
+      }
+      if (event.type === 'assistant' && event.message?.content?.some(part => part.type !== 'text' && part.type !== 'thinking')) {
+        forbiddenTool = true
+      }
+      if (event.type === 'rate_limit_event') {
+        // 归一化后记进额度模块；返回值只含百分比与重置时间，不含任何凭据
+        const reading = recordClaudeQuota(event.rate_limit_info)
+        if (reading) claudeQuota = reading
+      }
+      if (event.type === 'result' && event.session_id === session) {
+        text = event.result
+        terminal = event.subtype === 'success' && !event.is_error
+      }
     } else {
       if (event.type === 'thread.started') session = event.thread_id
       if (event.type === 'item.completed' && event.item?.type === 'agent_message') text = event.item.text
@@ -128,8 +206,8 @@ export async function nativeTurn(directory, attempt, prompt, notify = () => {}) 
   writeFileSync(join(directory, logFile), rows.map(row => JSON.stringify(row)).join('\n') + '\n', 'utf8')
   writeFileSync(join(directory, attempt.id + '.stderr.txt'), stderr, 'utf8')
   const proof = { ...base, session, text, nativeInput, completed: exit === 0 && terminal === true && !forbiddenTool &&
-    Boolean(text && session) && (platform === 'codex' || Boolean(nativeInput)), exit, forbiddenTool: Boolean(forbiddenTool),
-    logFile, runtime: runtime.runtime }
+    Boolean(text && session) && (platform !== 'dsh' || Boolean(nativeInput)), exit, forbiddenTool: Boolean(forbiddenTool),
+    logFile, runtime: runtime.runtime, ...(platform === 'claude' ? { quota: claudeQuota } : {}) }
   atomicJson(join(directory, attempt.id + '.receipt.json'), proof)
   return proof
 }

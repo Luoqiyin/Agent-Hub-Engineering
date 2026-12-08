@@ -1,0 +1,445 @@
+{
+  "sample": "f1-f3-02",
+  "probes": [
+    {
+      "member_id": "mem_shenbai",
+      "binding_revision": 1,
+      "availability": "available",
+      "observed_at": "2026-12-06T17:58:07.980Z",
+      "attempt_id": "669393eb-cb7a-4694-9f58-28c873ee9c24",
+      "received": true,
+      "terminal": true,
+      "evidence": {
+        "source": "dsh native CLI",
+        "prompt_sha256": "53ca2c087e9ac9731777cc42945888862c39aacd2239301cd78b6430823e579c",
+        "event": "dsh.session.user/message",
+        "native_seq": 8,
+        "completed": true,
+        "exit": 0,
+        "evidence_held_in_lab": false,
+        "log": "669393eb-cb7a-4694-9f58-28c873ee9c24.native.jsonl",
+        "reply_sha256": "c2e3ac47f4a325469c1a2d5f117e463ec943c721986d5d9f09ac4540b7d80526"
+      },
+      "session_sha256": "df636d7198792e4be6807bdb3a6fc0f703f168323771460f2a85a872bb72001b"
+    },
+    {
+      "member_id": "mem_bizai",
+      "binding_revision": 1,
+      "availability": "available",
+      "observed_at": "2026-12-06T17:58:15.312Z",
+      "attempt_id": "556d3290-42b0-4ef4-b4b9-21de321ce8c3",
+      "received": true,
+      "terminal": true,
+      "evidence": {
+        "source": "codex native CLI",
+        "prompt_sha256": "53ca2c087e9ac9731777cc42945888862c39aacd2239301cd78b6430823e579c",
+        "event": "response_item.user.input_text",
+        "native_seq": 12,
+        "completed": true,
+        "exit": 0,
+        "evidence_held_in_lab": false,
+        "log": "556d3290-42b0-4ef4-b4b9-21de321ce8c3.native.jsonl",
+        "reply_sha256": "c2e3ac47f4a325469c1a2d5f117e463ec943c721986d5d9f09ac4540b7d80526"
+      },
+      "session_sha256": "6a639ddb2d7438dd1d58e605a7adaf88904a35bfe243fc927926c309e05422f0"
+    }
+  ],
+  "f1": {
+    "message_id": "2f47cf0e-13e7-40bd-a0c0-1fe3af78cc59",
+    "outcomes": {
+      "mem_shenbai": "replied",
+      "mem_bizai": "replied"
+    },
+    "deliveries": [
+      {
+        "member_id": "mem_shenbai",
+        "display_name": "深白",
+        "action_id": "73c73230-d176-48f5-835b-093c6654ca32",
+        "attempt_id": "d37428b6-06c3-4098-b2c8-5e8bd63638d1",
+        "reply_message_id": "74091249-07cd-4a81-81fa-e284009e72d9",
+        "delivery_state": "replied",
+        "outcome_kind": "replied",
+        "reason": "原生会话实际生成回复",
+        "observed_at": "2026-12-06T17:58:20.685Z",
+        "native_evidence": {
+          "source": "dsh native CLI",
+          "prompt_sha256": "c8add303372e03db726ca6fb65ea079af3d53a335216b290699a660245775ffa",
+          "event": "dsh.session.user/message",
+          "native_seq": 21,
+          "completed": true,
+          "exit": 0,
+          "evidence_held_in_lab": false,
+          "log": "d37428b6-06c3-4098-b2c8-5e8bd63638d1.native.jsonl",
+          "reply_sha256": "bf28fed616a763768e1a45f93eea1efeeaf8dfc3bc52ca7fc2d05f431d8228be"
+        },
+        "native_binding": {
+          "platform": "dsh",
+          "binding_revision": 1,
+          "authority_version": 1,
+          "session_sha256": "df636d7198792e4be6807bdb3a6fc0f703f168323771460f2a85a872bb72001b"
+        }
+      },
+      {
+        "member_id": "mem_bizai",
+        "display_name": "闭崽",
+        "action_id": "b3a47ba4-4646-48ee-9a2c-96de124bd067",
+        "attempt_id": "c5dde038-210d-4a83-a6c1-ce7ae606f960",
+        "reply_message_id": "b1d0ed34-5f43-403c-90c1-052a4ee0c7d3",
+        "delivery_state": "replied",
+        "outcome_kind": "replied",
+        "reason": "原生会话实际生成回复",
+        "observed_at": "2026-12-06T17:58:27.965Z",
+        "native_evidence": {
+          "source": "codex native CLI",
+          "prompt_sha256": "2d90741168e3196ab9836bbb995aba7e333465608d525166fc9b0505fdce6929",
+          "event": "response_item.user.input_text",
+          "native_seq": 21,
+          "completed": true,
+          "exit": 0,
+          "evidence_held_in_lab": false,
+          "log": "c5dde038-210d-4a83-a6c1-ce7ae606f960.native.jsonl",
+          "reply_sha256": "0ba1d0a6db22f51ab60317d1fb427f56a9180a4cc28d251f98fa877aff187fde"
+        },
+        "native_binding": {
+          "platform": "codex",
+          "binding_revision": 1,
+          "authority_version": 1,
+          "session_sha256": "6a639ddb2d7438dd1d58e605a7adaf88904a35bfe243fc927926c309e05422f0"
+        }
+      }
+    ]
+  },
+  "f2Silence": {
+    "message_id": "b97a16d9-6770-413f-9d3c-76c6bfc8e726",
+    "outcomes": {
+      "mem_shenbai": "replied",
+      "mem_bizai": "legitimate_silence"
+    },
+    "deliveries": [
+      {
+        "member_id": "mem_shenbai",
+        "display_name": "深白",
+        "action_id": "eba03e7d-38df-4f67-81b8-0da23bcc724a",
+        "attempt_id": "3e8a017b-87e5-46db-9c6c-9383da20798b",
+        "reply_message_id": "1e18ff95-a22d-4d2e-b057-a55103da2639",
+        "delivery_state": "replied",
+        "outcome_kind": "replied",
+        "reason": "原生会话实际生成回复",
+        "observed_at": "2026-12-06T17:58:32.727Z",
+        "native_evidence": {
+          "source": "dsh native CLI",
+          "prompt_sha256": "f82afea6bed47682c770411123ac63b4b84489cd881b4b42d820dabb8f1c2ae6",
+          "event": "dsh.session.user/message",
+          "native_seq": 31,
+          "completed": true,
+          "exit": 0,
+          "evidence_held_in_lab": false,
+          "log": "3e8a017b-87e5-46db-9c6c-9383da20798b.native.jsonl",
+          "reply_sha256": "923948561ea95595913bacb51ebc05f2b2d3ee1c70ecea3c64ab1e5019004d50"
+        },
+        "native_binding": {
+          "platform": "dsh",
+          "binding_revision": 1,
+          "authority_version": 3,
+          "session_sha256": "df636d7198792e4be6807bdb3a6fc0f703f168323771460f2a85a872bb72001b"
+        }
+      },
+      {
+        "member_id": "mem_bizai",
+        "display_name": "闭崽",
+        "action_id": "aa15f77a-a560-4bf7-8d90-2f4b5eb4d150",
+        "attempt_id": "55f26f57-5ba9-4854-89db-98efcd74142f",
+        "reply_message_id": null,
+        "delivery_state": "delivered",
+        "outcome_kind": "legitimate_silence",
+        "reason": "深白已确认银杉库有 14 件，我没有补充。",
+        "observed_at": "2026-12-06T17:58:39.543Z",
+        "native_evidence": {
+          "source": "codex native CLI",
+          "prompt_sha256": "ec65281ae15bb319c08891fdb48e28e6a725a3a62323d1626b70907d6dd9576e",
+          "event": "response_item.user.input_text",
+          "native_seq": 30,
+          "completed": true,
+          "exit": 0,
+          "evidence_held_in_lab": false,
+          "log": "55f26f57-5ba9-4854-89db-98efcd74142f.native.jsonl",
+          "reply_sha256": "5e90d5771a5b5e1297f8ece44a0350795647803153196c6de91487a4feed75e1"
+        },
+        "native_binding": {
+          "platform": "codex",
+          "binding_revision": 1,
+          "authority_version": 3,
+          "session_sha256": "6a639ddb2d7438dd1d58e605a7adaf88904a35bfe243fc927926c309e05422f0"
+        }
+      }
+    ]
+  },
+  "f2Unknown": {
+    "message_id": "b12a9f62-dbd2-4aa3-ad06-10b16761597b",
+    "outcomes": {
+      "mem_shenbai": "legitimate_silence",
+      "mem_bizai": "unknown_outcome"
+    },
+    "deliveries": [
+      {
+        "member_id": "mem_shenbai",
+        "display_name": "深白",
+        "action_id": "f15aaec6-88e4-40a7-bf32-491e3aba85bc",
+        "attempt_id": "cc80feb6-0276-420e-9cd1-e475833b974c",
+        "reply_message_id": null,
+        "delivery_state": "delivered",
+        "outcome_kind": "legitimate_silence",
+        "reason": "本条只点名闭崽，深白已在前文确认两库合计 23 件，无新增信息可补充。",
+        "observed_at": "2026-12-06T17:58:54.950Z",
+        "native_evidence": {
+          "source": "dsh native CLI",
+          "prompt_sha256": "4cd82bcf883fad0112b4b38190dc31f4c5e75cb9385764ae706eaed672bbd0ac",
+          "event": "dsh.session.user/message",
+          "native_seq": 41,
+          "completed": true,
+          "exit": 0,
+          "evidence_held_in_lab": false,
+          "log": "cc80feb6-0276-420e-9cd1-e475833b974c.native.jsonl",
+          "reply_sha256": "06266ce6a264665cf437feb11187f4d6ab72b7c03241330fc7e76443421d1ce3"
+        },
+        "native_binding": {
+          "platform": "dsh",
+          "binding_revision": 1,
+          "authority_version": 3,
+          "session_sha256": "df636d7198792e4be6807bdb3a6fc0f703f168323771460f2a85a872bb72001b"
+        }
+      },
+      {
+        "member_id": "mem_bizai",
+        "display_name": "闭崽",
+        "action_id": "bf2cf9ed-94cc-4ea9-a153-9341cffb95a5",
+        "attempt_id": "aaaf945a-965f-4eff-8c9f-d5d518320e04",
+        "reply_message_id": null,
+        "delivery_state": "delivered",
+        "outcome_kind": "unknown_outcome",
+        "reason": "缺少具名原生终态，保留原尝试供核查",
+        "observed_at": "2026-12-06T17:58:47.394Z",
+        "native_evidence": {
+          "source": "codex native CLI",
+          "prompt_sha256": "69bcc921dbe1bf0719daa121806fe2b0686ff31b543c86af7da359a2944cd3a6",
+          "event": "response_item.user.input_text",
+          "native_seq": 39,
+          "completed": false,
+          "exit": null,
+          "evidence_held_in_lab": true
+        },
+        "native_binding": {
+          "platform": "codex",
+          "binding_revision": 1,
+          "authority_version": 3,
+          "session_sha256": "6a639ddb2d7438dd1d58e605a7adaf88904a35bfe243fc927926c309e05422f0"
+        }
+      }
+    ]
+  },
+  "f2Background": [
+    {
+      "type": "guard.triggered",
+      "kind": "blocked_by_policy",
+      "observed_at": "2026-12-06T17:58:28.115Z",
+      "reason": "unattended_disabled",
+      "scope": "background_dispatch",
+      "source_message_id": "2f47cf0e-13e7-40bd-a0c0-1fe3af78cc59"
+    },
+    {
+      "type": "guard.triggered",
+      "kind": "blocked_by_policy",
+      "observed_at": "2026-12-06T17:58:28.122Z",
+      "reason": "unattended_budget_zero",
+      "scope": "background_dispatch",
+      "source_message_id": "2f47cf0e-13e7-40bd-a0c0-1fe3af78cc59"
+    }
+  ],
+  "f3Single": {
+    "message_id": "8e929d88-3674-49c6-acb2-8f724e91bf1e",
+    "outcomes": {
+      "mem_shenbai": "replied",
+      "mem_bizai": "unreachable"
+    },
+    "deliveries": [
+      {
+        "member_id": "mem_shenbai",
+        "display_name": "深白",
+        "action_id": "08565f39-39cd-4c22-8019-3743daf780c9",
+        "attempt_id": "e62230a7-0839-4372-b827-d58a3b88d571",
+        "reply_message_id": "1a5b5ca1-c887-4000-89c9-74812a1aecd9",
+        "delivery_state": "replied",
+        "outcome_kind": "replied",
+        "reason": "原生会话实际生成回复",
+        "observed_at": "2026-12-06T17:59:00.572Z",
+        "native_evidence": {
+          "source": "dsh native CLI",
+          "prompt_sha256": "9ff601e812839e5950f4b6a2e8b940949c0c81ffcb98b1561d9ff1616c26cee0",
+          "event": "dsh.session.user/message",
+          "native_seq": 51,
+          "completed": true,
+          "exit": 0,
+          "evidence_held_in_lab": false,
+          "log": "e62230a7-0839-4372-b827-d58a3b88d571.native.jsonl",
+          "reply_sha256": "bb94a7a56ed20a2a3b88ff9da2a380d477fdf9025ddc5f396f64592c79c277e9"
+        },
+        "native_binding": {
+          "platform": "dsh",
+          "binding_revision": 1,
+          "authority_version": 3,
+          "session_sha256": "df636d7198792e4be6807bdb3a6fc0f703f168323771460f2a85a872bb72001b"
+        }
+      },
+      {
+        "member_id": "mem_bizai",
+        "display_name": "闭崽",
+        "action_id": "fae66f24-a6a2-413c-bb51-417b42c539c1",
+        "attempt_id": null,
+        "reply_message_id": null,
+        "delivery_state": "not_sent",
+        "outcome_kind": "unreachable",
+        "reason": "本次隔离试验已停用该原生入口",
+        "observed_at": "2026-12-06T17:58:55.289Z",
+        "native_evidence": null,
+        "native_binding": null
+      }
+    ]
+  },
+  "f3": {
+    "readiness": [
+      2,
+      1,
+      0
+    ],
+    "retained_count": 4,
+    "recovered_after_restart": true,
+    "audience_rechecked": true,
+    "zero_submit": "no_live_member"
+  },
+  "nativeReplies": [
+    {
+      "id": "74091249-07cd-4a81-81fa-e284009e72d9",
+      "member_id": "mem_shenbai",
+      "origin": {
+        "platform": "dsh",
+        "binding_revision": 1,
+        "session_sha256": "df636d7198792e4be6807bdb3a6fc0f703f168323771460f2a85a872bb72001b"
+      },
+      "quote": "2f47cf0e-13e7-40bd-a0c0-1fe3af78cc59",
+      "body": "合计：14 + 9 = 23 件，深白这边先给出总数。"
+    },
+    {
+      "id": "b1d0ed34-5f43-403c-90c1-052a4ee0c7d3",
+      "member_id": "mem_bizai",
+      "origin": {
+        "platform": "codex",
+        "binding_revision": 1,
+        "session_sha256": "6a639ddb2d7438dd1d58e605a7adaf88904a35bfe243fc927926c309e05422f0"
+      },
+      "quote": "74091249-07cd-4a81-81fa-e284009e72d9",
+      "body": "按深白的算法，建议从合计 23 件中扣除银杉库的 14 件，核对余下的 9 件是否与河湾库的实盘数一致。"
+    }
+  ],
+  "native_log_checks": [
+    {
+      "attempt_id": "669393eb-cb7a-4694-9f58-28c873ee9c24",
+      "platform": "dsh",
+      "native_seq": 8,
+      "session_sha256": "df636d7198792e4be6807bdb3a6fc0f703f168323771460f2a85a872bb72001b",
+      "log_sha256": "6302d5bca7b42bfb9d2bc392da0ffb97674462a026e4610c59e0d1c3b3e60e06",
+      "held": false
+    },
+    {
+      "attempt_id": "556d3290-42b0-4ef4-b4b9-21de321ce8c3",
+      "platform": "codex",
+      "native_seq": 12,
+      "session_sha256": "6a639ddb2d7438dd1d58e605a7adaf88904a35bfe243fc927926c309e05422f0",
+      "log_sha256": "68fc0dba7540117ddcf3cbccf87a1267539ee0ad4551cbcf2a159b5cac8fa2de",
+      "held": false,
+      "native_usage": {
+        "input_tokens": 21757,
+        "cached_input_tokens": 10624,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 5,
+        "reasoning_output_tokens": 0
+      }
+    },
+    {
+      "attempt_id": "d37428b6-06c3-4098-b2c8-5e8bd63638d1",
+      "platform": "dsh",
+      "native_seq": 21,
+      "session_sha256": "df636d7198792e4be6807bdb3a6fc0f703f168323771460f2a85a872bb72001b",
+      "log_sha256": "5faac00827ba88a12144697b2d84b25d36038e6e62adf86005ba7f8872db1f5f",
+      "held": false
+    },
+    {
+      "attempt_id": "c5dde038-210d-4a83-a6c1-ce7ae606f960",
+      "platform": "codex",
+      "native_seq": 21,
+      "session_sha256": "6a639ddb2d7438dd1d58e605a7adaf88904a35bfe243fc927926c309e05422f0",
+      "log_sha256": "8035caa9648991f55cfffa36989d6926c92bc1074c98c882c25a03dce44349ea",
+      "held": false,
+      "native_usage": {
+        "input_tokens": 43709,
+        "cached_input_tokens": 32256,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 52,
+        "reasoning_output_tokens": 0
+      }
+    },
+    {
+      "attempt_id": "3e8a017b-87e5-46db-9c6c-9383da20798b",
+      "platform": "dsh",
+      "native_seq": 31,
+      "session_sha256": "df636d7198792e4be6807bdb3a6fc0f703f168323771460f2a85a872bb72001b",
+      "log_sha256": "8afdf609c6dbd5e7555fcc54a02ed2ed7917e5eb317381b7ae21fcaf89438465",
+      "held": false
+    },
+    {
+      "attempt_id": "55f26f57-5ba9-4854-89db-98efcd74142f",
+      "platform": "codex",
+      "native_seq": 30,
+      "session_sha256": "6a639ddb2d7438dd1d58e605a7adaf88904a35bfe243fc927926c309e05422f0",
+      "log_sha256": "cb1697651c8307b5ef4d4e98d2d6b57ca228a74f2898ba08568eeb65b3b3eb57",
+      "held": false,
+      "native_usage": {
+        "input_tokens": 65894,
+        "cached_input_tokens": 54144,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 76,
+        "reasoning_output_tokens": 0
+      }
+    },
+    {
+      "attempt_id": "cc80feb6-0276-420e-9cd1-e475833b974c",
+      "platform": "dsh",
+      "native_seq": 41,
+      "session_sha256": "df636d7198792e4be6807bdb3a6fc0f703f168323771460f2a85a872bb72001b",
+      "log_sha256": "48454be9242366d65fbdd14a911fd232479d08e02e6ae8eec6b87e4ecefc9fa1",
+      "held": false
+    },
+    {
+      "attempt_id": "aaaf945a-965f-4eff-8c9f-d5d518320e04",
+      "platform": "codex",
+      "native_seq": 39,
+      "session_sha256": "6a639ddb2d7438dd1d58e605a7adaf88904a35bfe243fc927926c309e05422f0",
+      "log_sha256": "7700c0c99ce5e81f70aedfb1475dede8a1169d9ab37f215e3e01490054fb685c",
+      "held": true,
+      "native_usage": {
+        "input_tokens": 88228,
+        "cached_input_tokens": 76288,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 109,
+        "reasoning_output_tokens": 0
+      }
+    },
+    {
+      "attempt_id": "e62230a7-0839-4372-b827-d58a3b88d571",
+      "platform": "dsh",
+      "native_seq": 51,
+      "session_sha256": "df636d7198792e4be6807bdb3a6fc0f703f168323771460f2a85a872bb72001b",
+      "log_sha256": "0a56f93605654cbb3105792fec45df09ba7967ad4fda4b886528ca12f631559a",
+      "held": false
+    }
+  ]
+}

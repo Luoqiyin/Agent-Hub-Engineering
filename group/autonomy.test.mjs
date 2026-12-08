@@ -1,0 +1,187 @@
+import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import { openGroup } from './group.mjs'
+import { rosterFor } from './state.mjs'
+
+// 零模型：注入适配器与注入额度，不启动任何原生成员。
+
+const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
+async function until(check, ms = 3000) {
+  for (let spent = 0; spent < ms; spent += 10) {
+    if (check()) return
+    await wait(10)
+  }
+  assert.fail('等待超时')
+}
+
+const fresh = () => new Date().toISOString()
+const allowed = { readQuota: async () => ({ status: 'allowed', observed_at: fresh(), windows: [{ key: 'five_hour', used_percent: 40 }] }) }
+
+/** script(memberId, purpose, prompt, turnIndex) → 回复文字；返回 null 表示沉默 */
+async function setup(t, { script, quota = allowed, enabled = true, idle = { first: 60_000, max: 60_000 } }) {
+  const directory = mkdtempSync(join(tmpdir(), 'ah01-autonomy-'))
+  const turns = []
+  const adapter = async ({ memberId, sessionRef, purpose, prompt }) => {
+    const session = sessionRef ?? 'session-' + memberId
+    if (purpose === 'probe') return { session, received: true, terminal: true, text: 'READY', evidence: { event: 'injected_test' } }
+    const index = turns.length
+    turns.push({ memberId, purpose, prompt })
+    const text = await script(memberId, purpose, prompt, index)
+    return { session, received: true, terminal: true, text: text ?? 'SILENCE: 这个话题我没有要补充的', evidence: { event: 'injected_test' } }
+  }
+  const group = openGroup({ directory, adapter, dataMode: 'injected_test', roster: rosterFor('mem_shenbai,mem_claude'),
+    quota, idle })
+  t.after(async () => {
+    await group.close()
+    rmSync(directory, { recursive: true, force: true })
+  })
+  await group.probe('mem_shenbai')
+  await group.probe('mem_claude')
+  if (enabled) group.controls(true)
+  let requests = 0
+  const say = (body, id = 'req-' + ++requests) => group.submit({ client_request_id: id, body, mentioned_member_ids: [] })
+  const messages = () => group.snapshot().messages
+  return { group, turns, say, messages }
+}
+
+test('with unattended chat on, members keep talking with no turn cap until they all choose silence', async t => {
+  const { turns, say, messages } = await setup(t, {
+    // 两人轮流说满 7 句，第 8 句起都沉默：超过任何固定轮数也不被截断
+    script: (_member, _purpose, _prompt, index) => (index < 7 ? `第 ${index + 1} 句` : null),
+  })
+  say('你们两个自己聊一聊吧')
+  await until(() => turns.length >= 8)
+  await wait(50)
+  const spoken = messages().filter(message => message.author.kind === 'native_agent').map(message => message.body)
+  assert.deepEqual(spoken, ['第 1 句', '第 2 句', '第 3 句', '第 4 句', '第 5 句', '第 6 句', '第 7 句'])
+  // 每一句之后都轮到另一位：深白、Claude 交替，而不是同一人连说
+  assert.deepEqual(turns.slice(0, 7).map(turn => turn.memberId),
+    ['mem_shenbai', 'mem_claude', 'mem_shenbai', 'mem_claude', 'mem_shenbai', 'mem_claude', 'mem_shenbai'])
+  // 成员之间的回合告诉对方这是自由交流、可以换话题或结束
+  assert.match(turns[2].prompt, /成员之间的自由交流/)
+  // 没话说就不回，不要宣布收尾（甲 12-08：真人不会说「这个话题聊到这」）
+  assert.match(turns[2].prompt, /不要宣布收尾/)
+  assert.doesNotMatch(turns[0].prompt, /成员之间的自由交流/)
+  assert.equal(turns.length, 8) // 第 7 句之后对方选择沉默，话题结束
+})
+
+test('with unattended chat off, members still pick up each other naturally, but nobody opens topics in the quiet (N19-V25)', async t => {
+  const { turns, say, messages } = await setup(t, { enabled: false, idle: { first: 20, max: 20 },
+    script: (_m, purpose, _q, index) => (purpose === 'chat' && index < 4 ? `回复 ${index + 1}` : null) })
+  say('你们继续聊')
+  await until(() => turns.length >= 5)
+  await wait(150)
+  assert.deepEqual(messages().filter(message => message.author.kind === 'native_agent').map(message => message.body),
+    ['回复 1', '回复 2', '回复 3', '回复 4'])
+  // 开关关着：提示词不说「甲不在看」；安静下来后也没有开新话题的机会
+  assert.doesNotMatch(turns[2].prompt, /无人值守/)
+  assert.equal(turns.filter(turn => turn.purpose === 'topic').length, 0)
+})
+
+test('switching unattended chat off does not cut a conversation that is already going', async t => {
+  let release
+  const gate = new Promise(resolve => { release = resolve })
+  const { group, turns, say, messages } = await setup(t, {
+    script: async (_m, _p, _q, index) => {
+      if (index === 2) await gate
+      return index < 4 ? `第 ${index + 1} 句` : null
+    },
+  })
+  say('开始')
+  await until(() => turns.length >= 3)
+  group.controls(false)
+  release()
+  await until(() => turns.length >= 5)
+  assert.ok(messages().some(message => message.body === '第 4 句'))
+})
+
+test('autonomous talk pauses when real quota is unknown or at the limit, but the human still gets answers', async t => {
+  for (const quota of [null, { readQuota: async () => ({ status: 'unknown', reason: '服务未返回' }) },
+    { readQuota: async () => ({ status: 'allowed', observed_at: fresh(), windows: [{ key: 'five_hour', used_percent: 92 }] }) },
+    // 读数本身不高，但已经 20 分钟没更新：不当作仍然有效
+    { readQuota: async () => ({ status: 'allowed', observed_at: new Date(Date.now() - 20 * 60_000).toISOString(), windows: [{ key: 'five_hour', used_percent: 5 }] }) },
+    { readQuota: async () => ({ status: 'limited', windows: [] }) }]) {
+    const { turns, say, messages } = await setup(t, { quota, script: (_m, _p, _q, index) => `回复 ${index + 1}` })
+    say('大家好')
+    await until(() => turns.length >= 2)
+    await wait(80)
+    assert.equal(turns.length, 2, '人类消息照常两人各回一次，额度读不到就不往下接')
+    const guards = messages().flatMap(message => message.guard_events ?? [])
+    assert.ok(guards.some(event => event.kind === 'resource_paused'), '暂停原因记录在消息上')
+  }
+})
+
+test('a new human message takes priority and stops the conversation already in progress', async t => {
+  let release
+  const gate = new Promise(resolve => { release = resolve })
+  const { turns, say, messages } = await setup(t, {
+    script: async (_member, _purpose, prompt, index) => {
+      if (prompt.includes('插一句')) return '收到插话'
+      if (index === 2) await gate // 第三句（成员间接话）进行中时，人类插话
+      return index < 6 ? `第 ${index + 1} 句` : null
+    },
+  })
+  say('你们聊')
+  await until(() => turns.length >= 3)
+  say('插一句')
+  release()
+  await until(() => messages().some(message => message.body === '收到插话'))
+  await wait(100)
+  const all = messages()
+  const third = all.find(message => message.body === '第 3 句')
+  // 进行中的那句照常落地，但旧话题不再从它往下接；下一条回复是给人类的
+  assert.ok(third, '进行中的那句照常记录')
+  assert.ok(!all.some(message => message.reply_to?.message_id === third.message_id), '旧话题没有从第 3 句继续')
+  assert.equal(all[all.indexOf(third) + 1].body, '收到插话')
+})
+
+test('when the group is quiet a member may open a new topic, which the others can pick up', async t => {
+  const { turns, messages } = await setup(t, {
+    idle: { first: 30, max: 120 },
+    script: (member, purpose, _prompt, index) => {
+      if (purpose === 'topic') return member === 'mem_claude' ? '换个话题：你们觉得今天的界面怎么样？' : null
+      return index < 4 && purpose === 'chat' ? '我觉得还行' : null
+    },
+  })
+  await until(() => messages().some(message => message.body.startsWith('换个话题')))
+  const topic = messages().find(message => message.body.startsWith('换个话题'))
+  assert.equal(topic.author.member_id, 'mem_claude')
+  assert.ok(turns.some(turn => turn.purpose === 'topic' && /安静了一阵/.test(turn.prompt)))
+  await until(() => messages().some(message => message.body === '我觉得还行'))
+})
+
+test('nobody opening a topic doubles the wait before the next chance, so a quiet night does not burn quota', async t => {
+  const { turns } = await setup(t, { idle: { first: 40, max: 160 }, script: () => null })
+  await wait(400)
+  const topics = turns.filter(turn => turn.purpose === 'topic').length
+  // 间隔 40、80、160、160ms…：400ms 内最多约 4 轮 × 2 人，远少于按固定 40ms 的 10 轮
+  assert.ok(topics >= 2 && topics <= 8, `实际 ${topics} 次`)
+})
+
+test('a member repeating its own last line is treated as a technical fault and the chain stops', async t => {
+  const { turns, say } = await setup(t, { script: member => (member === 'mem_shenbai' ? '同一句话' : '好的') })
+  say('开始')
+  await until(() => turns.length >= 3)
+  await wait(120)
+  // 深白答人类「同一句话」、Claude「好的」、深白再说「同一句话」→ 判为重复，停止
+  assert.equal(turns.length, 3)
+})
+
+test('member cards carry the latest real quota reading, or say it is unknown', async t => {
+  const { group } = await setup(t, { enabled: false, script: () => null,
+    quota: { readQuota: async platform => (platform === 'dsh'
+      ? { source: 'opencode-go-usage', observed_at: '2026-12-08T01:00:00.000Z', status: 'allowed',
+          windows: [{ key: 'five_hour', used_percent: 3 }, { key: 'monthly', used_percent: 95 }], reason: null }
+      : { status: 'unknown', windows: [], reason: '尚未收到读数' }) } })
+  group.snapshot()
+  await wait(30)
+  const [dsh, claude] = group.snapshot().members.filter(member => member.kind === 'native_agent')
+  assert.equal(dsh.quota.source, 'opencode-go-usage')
+  assert.equal(dsh.quota.autonomy_allowed, false)
+  assert.match(dsh.quota.autonomy_reason, /每月额度已用 95%/)
+  assert.equal(claude.quota.status, 'unknown')
+  assert.equal(JSON.stringify(group.snapshot()).includes('Bearer'), false)
+})

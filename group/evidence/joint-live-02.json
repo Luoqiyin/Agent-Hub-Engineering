@@ -1,0 +1,15 @@
+{
+  "sample": "joint-live-02",
+  "browser_message_posts": 1,
+  "browser": "Chrome/158.0.8127.90",
+  "native_authors": [
+    "mem_shenbai",
+    "mem_bizai"
+  ],
+  "replied_through_sse": true,
+  "native_followup_reference": true,
+  "revoked_quote_cleared": true,
+  "draft_restored": true,
+  "draft_submitted": false,
+  "original_message_id": "0467afb5-eb11-4e9f-823d-8184f2149709"
+}

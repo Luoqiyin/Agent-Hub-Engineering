@@ -1,0 +1,210 @@
+{
+  "sample": "e1-e3",
+  "node": "v24.22.3",
+  "positive": {
+    "actionId": "89191b9c-013a-4bce-b430-f74571ef6a86",
+    "attempts": [
+      {
+        "attemptId": "690fe58a-fdb2-43a4-81e0-5caa95a27df8",
+        "phase": "accept",
+        "runtime": {
+          "provider": "opencode2",
+          "model": "deepseek-v4.1-flash"
+        },
+        "sessionSha256": "24c130b1d2741b692ef20e45b86f913ba49540333a48b699058d258c480d04f0",
+        "nativeSeq": 8,
+        "terminal": "completed",
+        "exit": 0,
+        "logSha256": "c7be52827bf1405871f8539b4adf6192d523def921176af1491f0efcde9211fb",
+        "promptSha256": "e20b0e3f1debed37d0175f1e0974f6d5c655e0277cddb5321b549af35a986332",
+        "replySha256": "9b7dba588303667196e9e456c572f103e20bacccaf26b267650b98a6cb670c5e"
+      },
+      {
+        "attemptId": "ea5ac94d-63cb-449a-9f23-e669ba801c81",
+        "phase": "produce",
+        "runtime": {
+          "provider": "opencode2",
+          "model": "deepseek-v4.1-flash"
+        },
+        "sessionSha256": "24c130b1d2741b692ef20e45b86f913ba49540333a48b699058d258c480d04f0",
+        "nativeSeq": 21,
+        "terminal": "completed",
+        "exit": 0,
+        "logSha256": "49d0e3b0b6bee923df37c0a42247e4d85f518db60a4a505863fa3e597627e099",
+        "promptSha256": "2fc455facc2dab43ea8c15425a345b802866bb21409381a500c8f22b7d40466c",
+        "replySha256": "853dc8efb10ee56426110ed080957db973e177cde89e0f703ec06200908cc9e9"
+      }
+    ],
+    "receipts": [
+      {
+        "kind": "hub_registered",
+        "attemptId": null,
+        "timeUtc": "2026-12-06T16:34:22.362Z"
+      },
+      {
+        "kind": "attempt_reserved",
+        "attemptId": "690fe58a-fdb2-43a4-81e0-5caa95a27df8",
+        "timeUtc": "2026-12-06T16:34:22.374Z"
+      },
+      {
+        "kind": "native_received",
+        "attemptId": "690fe58a-fdb2-43a4-81e0-5caa95a27df8",
+        "timeUtc": "2026-12-06T16:34:25.760Z"
+      },
+      {
+        "kind": "native_output",
+        "attemptId": "690fe58a-fdb2-43a4-81e0-5caa95a27df8",
+        "timeUtc": "2026-12-06T16:34:29.137Z"
+      },
+      {
+        "kind": "native_accepted",
+        "attemptId": "690fe58a-fdb2-43a4-81e0-5caa95a27df8",
+        "timeUtc": "2026-12-06T16:34:29.137Z"
+      },
+      {
+        "kind": "responsibility_effective",
+        "attemptId": "690fe58a-fdb2-43a4-81e0-5caa95a27df8",
+        "timeUtc": "2026-12-06T16:34:29.137Z"
+      },
+      {
+        "kind": "attempt_reserved",
+        "attemptId": "ea5ac94d-63cb-449a-9f23-e669ba801c81",
+        "timeUtc": "2026-12-06T16:34:29.166Z"
+      },
+      {
+        "kind": "native_received",
+        "attemptId": "ea5ac94d-63cb-449a-9f23-e669ba801c81",
+        "timeUtc": "2026-12-06T16:34:31.699Z"
+      },
+      {
+        "kind": "observation_disconnected",
+        "attemptId": "ea5ac94d-63cb-449a-9f23-e669ba801c81",
+        "timeUtc": "2026-12-06T16:34:31.717Z"
+      },
+      {
+        "kind": "native_output",
+        "attemptId": "ea5ac94d-63cb-449a-9f23-e669ba801c81",
+        "timeUtc": "2026-12-06T16:34:43.810Z"
+      },
+      {
+        "kind": "effect_committed",
+        "attemptId": "ea5ac94d-63cb-449a-9f23-e669ba801c81",
+        "timeUtc": "2026-12-06T16:34:43.811Z"
+      },
+      {
+        "kind": "artifact_returned",
+        "attemptId": "ea5ac94d-63cb-449a-9f23-e669ba801c81",
+        "timeUtc": "2026-12-06T16:34:43.811Z"
+      },
+      {
+        "kind": "technical_check",
+        "attemptId": "ea5ac94d-63cb-449a-9f23-e669ba801c81",
+        "timeUtc": "2026-12-06T16:34:43.811Z"
+      }
+    ]
+  },
+  "negative": {
+    "actionId": "80b99781-b4c2-42db-ac29-6a213f20a521",
+    "attempts": [
+      {
+        "attemptId": "b1991b5e-d7bc-4074-9287-47df7f3981a2",
+        "phase": "accept",
+        "runtime": {
+          "provider": "opencode2",
+          "model": "deepseek-v4.1-flash"
+        },
+        "sessionSha256": "cdcce078886a353928f1a5e905504f62ef20de2056fbd74e1f809e2495b3e987",
+        "nativeSeq": 8,
+        "terminal": "completed",
+        "exit": 0,
+        "logSha256": "e812c0d58c8548b960eea2f43aed16db3cac1836547a28d177bb15b75e710524",
+        "promptSha256": "e20b0e3f1debed37d0175f1e0974f6d5c655e0277cddb5321b549af35a986332",
+        "replySha256": "9b7dba588303667196e9e456c572f103e20bacccaf26b267650b98a6cb670c5e"
+      },
+      {
+        "attemptId": "0ac64278-4c64-42e6-b601-8efb5a0fd2b7",
+        "phase": "produce",
+        "runtime": {
+          "provider": "opencode2",
+          "model": "deepseek-v4.1-flash"
+        },
+        "sessionSha256": "cdcce078886a353928f1a5e905504f62ef20de2056fbd74e1f809e2495b3e987",
+        "nativeSeq": 21,
+        "terminal": "completed",
+        "exit": 0,
+        "logSha256": "abbba99e74b7b8a245fd67e7fc5df0fda3888be43e05bf14298dfbb229005193",
+        "promptSha256": "2fc455facc2dab43ea8c15425a345b802866bb21409381a500c8f22b7d40466c",
+        "replySha256": "853dc8efb10ee56426110ed080957db973e177cde89e0f703ec06200908cc9e9"
+      }
+    ],
+    "receipts": [
+      {
+        "kind": "hub_registered",
+        "attemptId": null,
+        "timeUtc": "2026-12-06T16:35:26.580Z"
+      },
+      {
+        "kind": "attempt_reserved",
+        "attemptId": "b1991b5e-d7bc-4074-9287-47df7f3981a2",
+        "timeUtc": "2026-12-06T16:35:26.604Z"
+      },
+      {
+        "kind": "native_received",
+        "attemptId": "b1991b5e-d7bc-4074-9287-47df7f3981a2",
+        "timeUtc": "2026-12-06T16:35:29.283Z"
+      },
+      {
+        "kind": "native_output",
+        "attemptId": "b1991b5e-d7bc-4074-9287-47df7f3981a2",
+        "timeUtc": "2026-12-06T16:35:34.500Z"
+      },
+      {
+        "kind": "native_accepted",
+        "attemptId": "b1991b5e-d7bc-4074-9287-47df7f3981a2",
+        "timeUtc": "2026-12-06T16:35:34.500Z"
+      },
+      {
+        "kind": "responsibility_effective",
+        "attemptId": "b1991b5e-d7bc-4074-9287-47df7f3981a2",
+        "timeUtc": "2026-12-06T16:35:34.500Z"
+      },
+      {
+        "kind": "attempt_reserved",
+        "attemptId": "0ac64278-4c64-42e6-b601-8efb5a0fd2b7",
+        "timeUtc": "2026-12-06T16:35:34.519Z"
+      },
+      {
+        "kind": "native_received",
+        "attemptId": "0ac64278-4c64-42e6-b601-8efb5a0fd2b7",
+        "timeUtc": "2026-12-06T16:35:37.137Z"
+      },
+      {
+        "kind": "observation_disconnected",
+        "attemptId": "0ac64278-4c64-42e6-b601-8efb5a0fd2b7",
+        "timeUtc": "2026-12-06T16:35:37.152Z"
+      },
+      {
+        "kind": "scope_changed",
+        "attemptId": null,
+        "timeUtc": "2026-12-06T16:35:37.160Z"
+      },
+      {
+        "kind": "native_output",
+        "attemptId": "0ac64278-4c64-42e6-b601-8efb5a0fd2b7",
+        "timeUtc": "2026-12-06T16:35:39.963Z"
+      },
+      {
+        "kind": "effect_blocked",
+        "attemptId": "0ac64278-4c64-42e6-b601-8efb5a0fd2b7",
+        "timeUtc": "2026-12-06T16:35:39.963Z"
+      }
+    ]
+  },
+  "blockedAt": "artifact_transaction",
+  "blockedGrantRevision": 2,
+  "artifactSha256": "853dc8efb10ee56426110ed080957db973e177cde89e0f703ec06200908cc9e9",
+  "check": {
+    "method": "AH-01 synthetic inventory v1",
+    "passed": true
+  }
+}

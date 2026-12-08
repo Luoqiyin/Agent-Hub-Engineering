@@ -1,0 +1,86 @@
+{
+  "transport": "loopback HTTP/SSE",
+  "auth": "per-run local bearer",
+  "native_adapter": "injected_test",
+  "real_model_calls": 0,
+  "results": [
+    {
+      "cases": [
+        "H-01",
+        "H-08:HTTP"
+      ],
+      "status": "PASS",
+      "observed": {
+        "initial_members_available": 0,
+        "history_count": 0,
+        "rejected": "no_live_member"
+      }
+    },
+    {
+      "cases": [
+        "H-06",
+        "H-07",
+        "H-02"
+      ],
+      "status": "PASS",
+      "observed": {
+        "created": 201,
+        "replay": 200,
+        "conflict": 409,
+        "distinct_equal_text": 2,
+        "downstream_calls": 2
+      }
+    },
+    {
+      "cases": [
+        "H-03",
+        "H-11"
+      ],
+      "status": "PASS",
+      "observed": {
+        "authorized": 200,
+        "missing_or_restricted": 404,
+        "quote_cleared": true,
+        "independent_history_retained": true,
+        "observed_fixture_outcomes": [
+          "legitimate_silence",
+          "unreachable"
+        ]
+      }
+    },
+    {
+      "cases": [
+        "H-04",
+        "H-05"
+      ],
+      "status": "PASS",
+      "observed": {
+        "frames": [
+          "no_change",
+          "group.changed",
+          "snapshot.reset"
+        ],
+        "sse_last_event_id": true,
+        "unauthorized": 404,
+        "effective_control_persists_after_reopen": true
+      }
+    },
+    {
+      "cases": [
+        "H-08:draft",
+        "H-09",
+        "H-10"
+      ],
+      "status": "OTHER_EVIDENCE",
+      "location": "group/INTEGRATION.md and group/evidence/f1-f3-02.json",
+      "meaning": "本入口补了注入收据和 HTTP；草稿及具名原生证据按各自运行记录核。"
+    },
+    {
+      "cases": [
+        "H-12"
+      ],
+      "status": "SKIP",
+      "reason": "群聊完整 V11 A/C 结论接口尚未提供。只重连不提升证据结论。"
+    }
+  ]
+}

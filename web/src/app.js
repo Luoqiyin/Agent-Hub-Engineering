@@ -22,6 +22,7 @@ import {
 import { LocalDraftStore, generateClientRequestId } from './draft-store.js';
 import { OUTBOX_STATE, Outbox, flushOutbox } from './outbox.js';
 import { extractMentionedIds } from './mentions.js';
+import { planInlineNotices } from './notices.js';
 import { SCENARIOS } from './mock-scenarios.js';
 import {
   Ah01ReadOnlyTransport,
@@ -67,6 +68,7 @@ const ui = {
   draftUpdatedAt: null,
   showBriefingDemo: false,
   briefingDismissedOnce: false,
+  briefingExpanded: false,
   // 离线排队
   flushing: false,
   flushProgress: null,
@@ -156,7 +158,27 @@ function friendlyPlatformLabel(authorOrMember) {
   if (authorOrMember.kind === 'human') return '本机用户';
   const raw = authorOrMember.platform_label || authorOrMember.native_binding?.platform_label || '';
   if (!raw || raw === '本机人类入口') return '本机用户';
-  return raw;
+  return raw.replace(/\s*原生$/, '').trim() || raw;
+}
+
+function friendlyAudienceLabel(audience) {
+  const raw = String(audience?.label || '').trim();
+  if (!raw) return '唯一公共群';
+  return raw
+    .replaceAll('全体有权成员可见', '群内成员均可见')
+    .replaceAll('全体有权成员', '群内全部成员')
+    .replaceAll('历史获准记录', '历史记录')
+    .replace(/当前仅\s*(\d+)\s*名原生\s*Agent\s*可达/g, '当前仅 $1 名成员在线')
+    .replaceAll('仅本机有权操作者可见（受限对象）', '仅本机可见（受限消息）')
+    .replaceAll('（合成 v0.2）', '（联调）');
+}
+
+function friendlyGuardSummary(g) {
+  const raw = String(g?.summary || g?.reason || '').trim();
+  if (!raw) return '已按当前边界拦截';
+  return raw
+    .replaceAll('无边界后台持续派生', '超出范围的后台连续发言')
+    .replaceAll('无人值守已关闭', '安静时主动发言已关闭');
 }
 
 function friendlyAvailabilityReason(member) {
@@ -300,8 +322,8 @@ function renderMemberQuotaHtml(member) {
     .map(
       (w) =>
         `<span class="quota-chip quota-chip--${w.level}" title="${escapeHtml(w.budget === null
-          ? '不知道这个窗口何时刷新，自主发言只按 90% 上限'
-          : '自主发言的预算按这个窗口已过去的时间算，已用超过它就暂停主动发言')}">${escapeHtml(w.label)} <strong>${w.percent}%</strong>${
+          ? '不知道这个窗口何时刷新，主动发言只按 90% 上限'
+          : '主动发言预算按这个窗口已过去的时间算，已用超过它就暂停主动发言')}">${escapeHtml(w.label)} <strong>${w.percent}%</strong>${
           w.budget === null ? '' : `<span class="quota-chip__budget"> / 预算 ${w.budget}%</span>`}</span>`,
     )
     .join('');
@@ -327,7 +349,9 @@ function friendlyDeliveryReason(d) {
     return raw;
   }
   if (d?.outcome_kind === OUTCOME_KIND.UNREACHABLE) {
-    return raw || '成员当前不在线，未由他人代发';
+    return raw && !raw.includes('原生会话') && !raw.includes('不可达')
+      ? raw
+      : '成员当前暂不可用，未由他人代发';
   }
   if (d?.outcome_kind === OUTCOME_KIND.LEGITIMATE_SILENCE) {
     return raw ? `成员说明：${raw}` : '成员已看消息，选择暂不发言';
@@ -355,7 +379,7 @@ function extractReadableEvidenceSummary(nativeEvidence) {
     items.push({ key: '记录类型', value: String(nativeEvidence.event || nativeEvidence.kind) });
   }
   if (nativeEvidence.status || nativeEvidence.terminal !== undefined) {
-    const val = nativeEvidence.status ?? (nativeEvidence.terminal ? '已收到终态' : '尚未收到终态');
+    const val = nativeEvidence.status ?? (nativeEvidence.terminal ? '已完成' : '尚未结束');
     items.push({ key: '执行状态', value: String(val) });
   }
   if (nativeEvidence.observed_at || nativeEvidence.timestamp || nativeEvidence.timeUtc) {
@@ -506,8 +530,8 @@ function enqueueComposer(clientRequestId) {
 function friendlyQueueError(result) {
   const raw = String(result?.error || result?.code || '');
   if (raw.includes('invalid_message')) return '内容或点名不符合要求，可能点名了不在群里的成员';
-  if (raw.includes('request_conflict')) return '同一请求号已登记了不同内容';
-  if (result?.code === 'not_found') return '引用的消息已不可见或无权操作';
+  if (raw.includes('request_conflict')) return '这条消息和之前的发送记录冲突，请移回输入框重新发送';
+  if (result?.code === 'not_found') return '引用的消息已不可见，请移回输入框修改后再发';
   return raw || '服务未受理这条消息';
 }
 
@@ -807,8 +831,8 @@ function renderTopbar() {
       ? '本机公共群'
       : '演示样本';
   els.groupSubtitle.textContent = isAh01
-    ? '单成员历史实证记录只读查阅，不会发送新消息'
-    : '交流、陪伴与获准工作共用一个自然入口';
+    ? '单成员历史记录只读查阅，不会发送新消息'
+    : '聊天、陪伴与工作共用一个自然入口';
 
   els.readinessPill.className = 'readiness-pill';
   let pillText = readiness.pillText;
@@ -834,91 +858,83 @@ function renderTopbar() {
 }
 
 function renderInlineNotices() {
-  const isMock = ui.mode === DATA_MODE.MOCK;
-  const isAh01 = ui.mode === DATA_MODE.AH01_REAL_READONLY;
-  const isLive = ui.mode === DATA_MODE.HTTP_LIVE;
   const readiness = computeReadiness(ui.snapshot.members, ui.mode, ui.snapshot);
+  const plan = planInlineNotices({
+    mode: ui.mode,
+    snapshot: ui.snapshot,
+    readiness,
+    isOffline: isOffline(),
+    showBriefing: ui.showBriefingDemo,
+    briefingDismissed: ui.briefingDismissedOnce,
+    briefingExpanded: ui.briefingExpanded,
+  });
   const cards = [];
 
-  if (isLive && ui.snapshot.service_unavailable) {
-    cards.push(`
-      <div class="notice-card notice-card--zero" role="status">
-        <div class="notice-card__body">
-          <span class="notice-card__title">本机公共群服务暂未连接，正在自动重试</span>
-          <span class="notice-card__desc">现在点发送会先进入下方待发队列，连上后按序自动发出；未点发送的仍是本机草稿。</span>
-        </div>
-        <div class="notice-card__actions">
-          <button type="button" class="btn-subtle" data-action="retry-live">立即重试</button>
-        </div>
-      </div>
-    `);
-  } else if ((isLive || isMock) && isOffline()) {
-    cards.push(`
-      <div class="notice-card notice-card--warn" role="status">
-        <div class="notice-card__body">
-          <span class="notice-card__title">连接已断开，正在自动重连…${isMock ? '（演示）' : ''}</span>
-          <span class="notice-card__desc">已收消息不受影响，新发消息会先在下方排队。</span>
-        </div>
-      </div>
-    `);
-  } else if (isAh01) {
-    cards.push(`
-      <div class="notice-card notice-card--warn" role="status">
-        <div class="notice-card__body">
-          <span class="notice-card__title">当前为历史样本只读视图</span>
-          <span class="notice-card__desc">此视图仅用于查看既有单成员历史记录，不代表当前实时在线，也不会触发新发言。</span>
-        </div>
-      </div>
-    `);
-  } else if (readiness.level === READINESS.DEGRADED_SINGLE) {
-    const online = ui.snapshot.members.find(
-      (m) => m.kind === 'native_agent' && m.availability === AVAILABILITY.AVAILABLE,
-    );
-    const offline = ui.snapshot.members
-      .filter((m) => m.kind === 'native_agent' && m.availability !== AVAILABILITY.AVAILABLE)
-      .map((m) => m.display_name)
-      .join('、');
+  if (plan.primary) {
+    const p = plan.primary;
+    const secondaryHtml = p.secondaryTag
+      ? `<span class="notice-secondary-tag">${escapeHtml(p.secondaryTag)}</span>`
+      : '';
+    const actionHtml = p.action
+      ? `<div class="notice-card__actions"><button type="button" class="btn-subtle btn-notice-action" data-action="${escapeHtml(p.action.type)}">${escapeHtml(p.action.label)}</button></div>`
+      : '';
 
-    cards.push(`
-      <div class="notice-card notice-card--warn" role="status">
-        <div class="notice-card__body">
-          <span class="notice-card__title">当前仅 1 名成员在线（${escapeHtml(online?.display_name || '')}在线，${escapeHtml(offline)}暂不可用）</span>
-          <span class="notice-card__desc">您仍可与 ${escapeHtml(online?.display_name || '在线成员')} 正常聊天、引用原文和保存本机草稿。</span>
+    if (p.compact) {
+      cards.push(`
+        <div class="notice-strip notice-strip--${escapeHtml(p.tone)}" role="status">
+          <div class="notice-strip__text">
+            <span class="notice-card__title">${escapeHtml(p.title)}</span>
+            ${secondaryHtml}
+            <span class="notice-strip__desc">${escapeHtml(p.desc)}</span>
+          </div>
+          ${actionHtml}
         </div>
-      </div>
-    `);
-  } else if (readiness.level === READINESS.DEGRADED_ZERO) {
-    cards.push(`
-      <div class="notice-card notice-card--zero" role="status">
-        <div class="notice-card__body">
-          <span class="notice-card__title">当前 0 名成员可用</span>
-          <span class="notice-card__desc">现在没有可用的成员，消息暂时发不出去，草稿会保留在本机；您仍可查阅历史消息与引用原文，等成员恢复后再手动发送。</span>
+      `);
+    } else {
+      cards.push(`
+        <div class="notice-card notice-card--${escapeHtml(p.tone)}" role="status">
+          <div class="notice-card__body">
+            <div class="notice-card__head">
+              <span class="notice-card__title">${escapeHtml(p.title)}</span>
+              ${secondaryHtml}
+            </div>
+            <span class="notice-card__desc">${escapeHtml(p.desc)}</span>
+          </div>
+          ${actionHtml}
         </div>
-      </div>
-    `);
-  } else if (isMock) {
-    cards.push(`
-      <div class="notice-card notice-card--briefing" role="status">
-        <div class="notice-card__body">
-          <span class="notice-card__title">当前为本地演示模式</span>
-          <span class="notice-card__desc">以下消息仅用于体验界面与交互，不会连接真实成员；可在右侧「工程详情」切换真实模式。</span>
-        </div>
-      </div>
-    `);
+      `);
+    }
   }
 
-  if (ui.showBriefingDemo && !ui.briefingDismissedOnce) {
-    cards.push(`
-      <div class="notice-card notice-card--briefing" role="region" aria-label="一次性可跳过范围简报">
-        <div class="notice-card__body">
-          <span class="notice-card__title">欢迎使用唯一公共群（仅提示一次）</span>
-          <span class="notice-card__desc">当前开放单主机唯一公共群文本聊天，支持点名、引用与自然沉默。您可以直接继续输入或点击跳过，跳过不会改变任何权限，也不影响下方草稿。</span>
+  if (plan.briefing) {
+    const briefingDesc =
+      '当前开放本机唯一公共群文字聊天，支持点名、引用与成员自然沉默。你可以直接继续输入或跳过，跳过不改任何权限，也不影响下方草稿。';
+    if (plan.briefing.mode === 'compact') {
+      cards.push(`
+        <div class="notice-briefing-pill" role="region" aria-label="一次性可跳过范围简报">
+          <div class="notice-briefing-pill__row">
+            <span class="notice-briefing-pill__title">范围简报 · 欢迎使用唯一公共群（仅提示一次）</span>
+            <div class="notice-briefing-pill__actions">
+              <button type="button" class="btn-text-xs" data-action="${plan.briefing.expanded ? 'collapse-briefing' : 'expand-briefing'}">${plan.briefing.expanded ? '收起' : '查看'}</button>
+              <button type="button" class="btn-text-xs" data-action="dismiss-briefing">跳过</button>
+            </div>
+          </div>
+          ${plan.briefing.expanded ? `<p class="notice-briefing-pill__desc">${escapeHtml(briefingDesc)}</p>` : ''}
         </div>
-        <div class="notice-card__actions">
-          <button type="button" class="btn-subtle" data-action="dismiss-briefing">跳过</button>
+      `);
+    } else {
+      cards.push(`
+        <div class="notice-card notice-card--briefing" role="region" aria-label="一次性可跳过范围简报">
+          <div class="notice-card__body">
+            <span class="notice-card__title">欢迎使用唯一公共群（仅提示一次）</span>
+            <span class="notice-card__desc">${escapeHtml(briefingDesc)}</span>
+          </div>
+          <div class="notice-card__actions">
+            <button type="button" class="btn-subtle btn-notice-action" data-action="dismiss-briefing">跳过</button>
+          </div>
         </div>
-      </div>
-    `);
+      `);
+    }
   }
 
   els.inlineNotices.innerHTML = cards.join('');
@@ -955,6 +971,12 @@ function renderMessages(scrollToBottom = false) {
   const fresh = stream.known === null ? 0 : ids.filter((id) => !stream.known.has(id)).length;
   stream.known = new Set(ids);
   renderMessageStream();
+  if (ids.length === 0) {
+    els.messageStream.scrollTo({ top: 0, behavior: 'instant' });
+    stream.unread = 0;
+    renderJumpLatest();
+    return;
+  }
   if (scrollToBottom || wasAtBottom) {
     scrollStreamToBottom();
   } else {
@@ -964,15 +986,82 @@ function renderMessages(scrollToBottom = false) {
   }
 }
 
+function renderEmptyStreamHtml() {
+  const isLive = ui.mode === DATA_MODE.HTTP_LIVE;
+  const nativeAgents = getNativeAgents();
+  const readiness = computeReadiness(ui.snapshot.members, ui.mode, ui.snapshot);
+
+  if (isLive && ui.snapshot.service_unavailable) {
+    return `
+      <div class="empty-state-card" role="region" aria-label="服务暂未连接引导">
+        <div class="empty-state-card__eyebrow">本机公共群 · 等待连接</div>
+        <h2 class="empty-state-card__title">暂未连接到本机公共群服务</h2>
+        <p class="empty-state-card__desc">页面正在自动重试连接。你现在可以直接在下方写本机草稿，或点击「排队发送」，连上后会按顺序自动发出。</p>
+        <div class="empty-state-card__actions">
+          <button type="button" class="btn-secondary" data-action="retry-live">立即重试连接</button>
+        </div>
+      </div>
+    `;
+  }
+
+  // 开源首装空群：尚未接入任何 AI 成员（不做人设入口）
+  if (nativeAgents.length === 0) {
+    return `
+      <div class="empty-state-card" role="region" aria-label="首次使用公共群引导">
+        <div class="empty-state-card__eyebrow">本机免费运行 · 尚未接入成员</div>
+        <h2 class="empty-state-card__title">欢迎来到唯一公共群</h2>
+        <p class="empty-state-card__desc">这里是你和本机 AI 成员共用的公共聊天空间，所有消息和草稿都保存在你自己的电脑上。当前还没有接入任何成员。</p>
+        <ol class="empty-state-steps">
+          <li><strong>准备本机 AI 工具</strong>：确认你常用的工具（如 Codex、Claude Code 或 DeepSeek Harness 等）已在本机安装并登录。</li>
+          <li><strong>接入第一位成员</strong>：按本机启动说明把至少 1 位（推荐 2 位）成员接入这个公共群；每位成员保持独立身份，不互相冒充。</li>
+          <li><strong>回到这里直接开聊</strong>：成员上线后顶部状态会变为「在线」，就能直接聊天、用 <code>@名字</code> 点名或引用消息。现在也可以先在下方写本机草稿，草稿绝不会自动发出。</li>
+        </ol>
+        <div class="empty-state-card__actions">
+          <button type="button" class="btn-primary" data-action="open-members">查看成员状态与设置</button>
+        </div>
+      </div>
+    `;
+  }
+
+  if (readiness.availableCount === 0) {
+    const names = nativeAgents.map((m) => m.display_name).join('、');
+    return `
+      <div class="empty-state-card" role="region" aria-label="等待成员上线引导">
+        <div class="empty-state-card__eyebrow">已登记 ${nativeAgents.length} 位成员 · 暂未上线</div>
+        <h2 class="empty-state-card__title">公共群已就绪，正在等待成员上线</h2>
+        <p class="empty-state-card__desc">当前已登记 ${escapeHtml(names)}，但暂时都处于不可用状态。在本机启动或恢复成员连接后，这里会自动变为在线。</p>
+        <p class="empty-state-card__desc">等待期间你可以先在下方写本机草稿，草稿只留在你的浏览器里，绝不会自动发出。</p>
+        <div class="empty-state-card__actions">
+          <button type="button" class="btn-secondary" data-action="open-members">查看成员状态</button>
+        </div>
+      </div>
+    `;
+  }
+
+  const onlineNames = nativeAgents
+    .filter((m) => m.availability === AVAILABILITY.AVAILABLE)
+    .map((m) => m.display_name)
+    .join('、');
+  return `
+    <div class="empty-state-card" role="region" aria-label="空群开聊引导">
+      <div class="empty-state-card__eyebrow">${readiness.availableCount} 位成员在线</div>
+      <h2 class="empty-state-card__title">公共群已连通，现在就可以开聊</h2>
+      <p class="empty-state-card__desc">${escapeHtml(onlineNames)} 已在线。直接在下方发一句就能开始对话，需要指定某位回应时输入 <code>@名字</code> 或点输入框上方的点名胶囊。</p>
+      <div class="empty-state-card__actions">
+        <button type="button" class="btn-primary" data-action="focus-composer">开始输入第一条消息</button>
+        <button type="button" class="btn-secondary" data-action="open-members">查看成员状态</button>
+      </div>
+    </div>
+  `;
+}
+
 function renderMessageStream() {
   const isAh01 = ui.mode === DATA_MODE.AH01_REAL_READONLY;
   const isLive = ui.mode === DATA_MODE.HTTP_LIVE;
   const messages = ui.snapshot.messages || [];
 
   if (messages.length === 0) {
-    els.messageStream.innerHTML = isLive && ui.snapshot.service_unavailable
-      ? '<div class="stream-day-divider">暂未连接到本机公共群服务 · 您仍可在下方编写并保存本机草稿</div>'
-      : '<div class="stream-day-divider">暂无消息</div>';
+    els.messageStream.innerHTML = renderEmptyStreamHtml();
     return;
   }
 
@@ -1031,7 +1120,7 @@ function renderMessageStream() {
         outcomePills.push(`
           <button type="button" class="outcome-pill outcome-pill--unreachable" data-inspect-id="${escapeHtml(msg.message_id)}">
             <span class="outcome-badge">未送达</span>
-            <span>${escapeHtml(d.display_name)}当前不在线，未由他人代发</span>
+            <span>${escapeHtml(d.display_name)}当前暂不可用，未由他人代发</span>
           </button>
         `);
       } else if (d.outcome_kind === OUTCOME_KIND.PENDING) {
@@ -1066,7 +1155,7 @@ function renderMessageStream() {
     }
 
     for (const g of msg.guard_events || []) {
-      const guardSummary = g.summary || g.reason || '已按当前边界拦截';
+      const guardSummary = friendlyGuardSummary(g);
       outcomePills.push(`
         <button type="button" class="outcome-pill outcome-pill--guard" data-inspect-id="${escapeHtml(msg.message_id)}">
           <span class="outcome-badge">边界提醒</span>
@@ -1096,7 +1185,7 @@ function renderMessageStream() {
           <p class="msg-body">${escapeHtml(msg.body)}</p>
 
           <div class="msg-footer">
-            <span>受众：${escapeHtml(msg.audience?.label || '唯一公共群')}</span>
+            <span>受众：${escapeHtml(friendlyAudienceLabel(msg.audience))}</span>
             ${receiptSummary}
           </div>
         </div>
@@ -1155,7 +1244,10 @@ function renderComposerState() {
     els.audiencePreview.textContent = '当前处于无权读者视角（只读）';
   } else if (readiness.level === READINESS.DEGRADED_ZERO) {
     els.audienceDot.classList.add('audience-dot--zero');
-    els.audiencePreview.textContent = `现在没有可用的成员，消息暂时发不出去，草稿会保留${mentionEcho}`;
+    els.audiencePreview.textContent =
+      readiness.totalNative === 0
+        ? '尚未接入成员，当前内容仅存为本机草稿'
+        : `现在没有可用的成员，消息暂时发不出去，草稿会保留${mentionEcho}`;
   } else if (readiness.level === READINESS.DEGRADED_SINGLE) {
     els.audienceDot.classList.add('audience-dot--warn');
     const online = nativeAgents.find((m) => m.availability === AVAILABILITY.AVAILABLE);
@@ -1211,8 +1303,13 @@ function renderComposerState() {
     els.composerInput.placeholder = '输入内容后点「排队发送」；未点发送的将保留为本机草稿…（Shift+Enter 换行）';
     els.composerFootnote.textContent = '上方「待发队列」重连后按序自动发出；输入框内未点发送的为本机草稿，不会自动发出。';
   } else if (readiness.availableCount === 0) {
-    els.composerInput.placeholder = '现在没有可用的成员，输入内容会自动存为本机草稿…（Shift+Enter 换行）';
-    els.composerFootnote.textContent = '现在没有可用的成员，消息暂时发不出去；按 Enter 或点击「仅存本机草稿」会保存到本机，绝不会自动发出。';
+    if (readiness.totalNative === 0) {
+      els.composerInput.placeholder = '尚未接入成员，可以先在这里写本机草稿…（Shift+Enter 换行）';
+      els.composerFootnote.textContent = '接入成员后即可在群里发送；现在按 Enter 或点「仅存本机草稿」只保存在本机，绝不会自动发出。';
+    } else {
+      els.composerInput.placeholder = '现在没有可用的成员，输入内容会自动存为本机草稿…（Shift+Enter 换行）';
+      els.composerFootnote.textContent = '现在没有可用的成员，消息暂时发不出去；按 Enter 或点「仅存本机草稿」会保存到本机，绝不会自动发出。';
+    }
   } else {
     els.composerInput.placeholder = '在群里聊点什么，或输入 @名字 点名…（按 Enter 发送，Shift+Enter 换行）';
     els.composerFootnote.textContent = '按 Enter 或点击「发送」提交；未点发送的内容为本机草稿，刷新不丢失，绝不自动发出。';
@@ -1260,7 +1357,7 @@ function renderMembersPanel() {
           ? `
             <div class="member-sim-controls" aria-label="模拟切换 ${escapeHtml(m.display_name)} 状态">
               <button type="button" class="chip-btn ${m.availability === AVAILABILITY.AVAILABLE ? 'is-active' : ''}" data-sim-member="${escapeHtml(m.member_id)}" data-sim-avail="available">模拟在线</button>
-              <button type="button" class="chip-btn ${m.availability === AVAILABILITY.UNREACHABLE ? 'is-active' : ''}" data-sim-member="${escapeHtml(m.member_id)}" data-sim-avail="unreachable">模拟不可达</button>
+              <button type="button" class="chip-btn ${m.availability === AVAILABILITY.UNREACHABLE ? 'is-active' : ''}" data-sim-member="${escapeHtml(m.member_id)}" data-sim-avail="unreachable">模拟暂不可用</button>
             </div>
           `
           : '';
@@ -1326,10 +1423,22 @@ function renderMembersPanel() {
       `
     : '';
 
+  const nativeAgents = getNativeAgents();
+  const noNativeMembersHint =
+    !isAh01 && !(isLive && ui.snapshot.service_unavailable) && nativeAgents.length === 0
+      ? `
+        <div class="timeline-item">
+          <strong>还没有接入任何 AI 成员</strong>
+          <p class="notice-card__desc" style="margin:6px 0 0;">接入本机 AI 成员（如 Codex、Claude Code 或 DeepSeek Harness）后，它们会带着独立身份出现在这里，并实时显示在线状态与额度读数。</p>
+        </div>
+      `
+      : '';
+
   els.panelMembers.innerHTML = `
     <div class="panel-section">
       <h2 class="panel-section__title">群成员状态</h2>
       ${membersHtml || '<p class="notice-card__desc">暂未获取到成员列表。</p>'}
+      ${noNativeMembersHint}
     </div>
     ${viewerSwitchHtml}
     ${connectionDrillHtml}
@@ -1337,10 +1446,10 @@ function renderMembersPanel() {
       <h2 class="panel-section__title">主动发言设置</h2>
       <label class="toggle-row">
         <div>
-          <strong>无人值守主动交流</strong>
-          <div class="notice-card__desc">仅控制群里安静时成员是否自己开新话题（默认关闭）。关掉不影响你发话后的回复，也不影响成员之间互相接话。</div>
+          <strong>安静时主动发言</strong>
+          <div class="notice-card__desc">只管群里安静时成员是否自己开新话题（默认关闭）。关掉不影响你发话后的回复，也不影响成员之间互相接话。</div>
         </div>
-        <input type="checkbox" id="chk-unattended" ${ui.snapshot.unattended_proactive_enabled ? 'checked' : ''} ${isAh01 || (isLive && ui.snapshot.service_unavailable) ? 'disabled' : ''} />
+        <input type="checkbox" class="toggle-checkbox" id="chk-unattended" ${ui.snapshot.unattended_proactive_enabled ? 'checked' : ''} ${isAh01 || (isLive && ui.snapshot.service_unavailable) ? 'disabled' : ''} />
       </label>
       ${renderQuietHoursHtml(isAh01 || (isLive && ui.snapshot.service_unavailable))}
     </div>
@@ -1352,19 +1461,26 @@ function renderQuietHoursHtml(disabled) {
   const saved = ui.snapshot.quiet_hours || null;
   const shown = ui.quietDraft || saved || { start: '', end: '' };
   const status = saved
-    ? `现在设为 ${saved.start}–${saved.end}${saved.start > saved.end ? '（跨午夜）' : ''}`
+    ? `${saved.start}–${saved.end}${saved.start > saved.end ? '（跨午夜）' : ''}`
     : '未设置';
   const off = disabled ? 'disabled' : '';
   return `
     <div class="quiet-hours">
-      <strong>休息时段</strong>
-      <div class="notice-card__desc">时段里成员不主动开新话题；你发话照常回复，你引出的成员互聊也照常。按这台电脑的时间算。${escapeHtml(status)}。</div>
+      <div class="quiet-hours__head">
+        <strong>休息时段</strong>
+        <span class="quiet-hours__status ${saved ? 'quiet-hours__status--on' : ''}">${escapeHtml(status)}</span>
+      </div>
+      <div class="notice-card__desc">时段里成员不主动开新话题；你发话照常回复，你引出的成员互聊也照常。按这台电脑的时间算。</div>
       <div class="quiet-hours__row">
-        <input type="time" id="quiet-start" aria-label="休息开始时间" value="${escapeHtml(shown.start)}" ${off} />
-        <span aria-hidden="true">至</span>
-        <input type="time" id="quiet-end" aria-label="休息结束时间" value="${escapeHtml(shown.end)}" ${off} />
-        <button type="button" class="chip-btn" data-action="save-quiet" ${off}>保存</button>
-        ${saved ? `<button type="button" class="chip-btn" data-action="clear-quiet" ${off}>取消休息时段</button>` : ''}
+        <div class="quiet-hours__inputs">
+          <input type="time" id="quiet-start" aria-label="休息开始时间" value="${escapeHtml(shown.start)}" ${off} />
+          <span aria-hidden="true">至</span>
+          <input type="time" id="quiet-end" aria-label="休息结束时间" value="${escapeHtml(shown.end)}" ${off} />
+        </div>
+        <div class="quiet-hours__actions">
+          <button type="button" class="chip-btn" data-action="save-quiet" ${off}>保存</button>
+          ${saved ? `<button type="button" class="chip-btn" data-action="clear-quiet" ${off}>取消休息时段</button>` : ''}
+        </div>
       </div>
     </div>
   `;
@@ -1459,7 +1575,7 @@ function renderEvidencePanel() {
             `;
           })
           .join('')
-      : '<p class="notice-card__desc">此条为成员发言或无跨成员投递记录，已按原作者身份入账。</p>';
+      : '<p class="notice-card__desc">这条消息没有需要转交其他成员的记录，已按原作者保存在群里。</p>';
 
   const guardsHtml =
     (msg.guard_events || []).length > 0
@@ -1468,7 +1584,7 @@ function renderEvidencePanel() {
           <h2 class="panel-section__title">边界提醒记录</h2>
           ${msg.guard_events
             .map((g) => {
-              const gDesc = g.summary || g.reason || '已按当前边界拦截';
+              const gDesc = friendlyGuardSummary(g);
               return `
                 <div class="timeline-item">
                   <div class="notice-card__desc">${escapeHtml(gDesc)}</div>
@@ -1521,7 +1637,7 @@ function renderEvidencePanel() {
       <h2 class="panel-section__title">消息概况</h2>
       <div class="kv-list">
         <span class="kv-key">谁发的</span><span>${escapeHtml(msg.author.display_name)}（${escapeHtml(friendlyPlatformLabel(msg.author))}）</span>
-        <span class="kv-key">谁能看到</span><span>${escapeHtml(msg.audience?.label || '唯一公共群')}</span>
+        <span class="kv-key">谁能看到</span><span>${escapeHtml(friendlyAudienceLabel(msg.audience))}</span>
         <span class="kv-key">发送时间</span><span>${escapeHtml(formatTime(msg.created_at) || '—')}</span>
       </div>
     </div>
@@ -1575,16 +1691,16 @@ function renderScopePanel() {
         <h2 class="panel-section__title">当前公共群说明</h2>
         <div class="timeline-item">
           <ul class="notice-card__desc scope-list">
-            <li>同一台主机上的唯一公共群，您与在线 AI 成员在同一处自然交流。</li>
+            <li>同一台主机上的唯一公共群，你与在线 AI 成员在同一处自然交流。</li>
             <li>支持 @点名、引用具体消息、成员间自然承接，也允许成员在无补充时保持安静。</li>
-            <li>默认关闭无人值守主动交流（仅管群里安静时是否自己开新话题）；本机草稿只保存在本机，绝不会自动发出。</li>
+            <li>默认关闭安静时主动发言（只管群里安静时是否自己开新话题）；本机草稿只保存在本机，绝不会自动发出。</li>
           </ul>
         </div>
       </div>
       <div class="panel-section">
-        <h2 class="panel-section__title">范围提示演练</h2>
+        <h2 class="panel-section__title">范围简报</h2>
         <div class="timeline-item">
-          <p class="notice-card__desc" style="margin:0 0 8px;">可演示一次可跳过的顶部简报，不会遮挡输入框，也不改动任何权限或草稿。</p>
+          <p class="notice-card__desc" style="margin:0 0 8px;">可查看一次可跳过的顶部范围简报，不会遮挡输入框，也不改动任何权限或草稿。</p>
           <button type="button" class="btn-secondary" data-action="trigger-briefing">展示一次范围简报</button>
         </div>
       </div>
@@ -1602,9 +1718,9 @@ function renderScopePanel() {
       </div>
     </div>
     <div class="panel-section">
-      <h2 class="panel-section__title">范围提示演练</h2>
+      <h2 class="panel-section__title">范围简报</h2>
       <div class="timeline-item">
-        <p class="notice-card__desc" style="margin:0 0 8px;">展示一次轻量可跳过简报，绝不弹出全屏遮罩，不丢下方草稿与焦点。</p>
+        <p class="notice-card__desc" style="margin:0 0 8px;">展示一次轻量可跳过简报，有故障或降级提示时自动收成单行，不压住聊天区，不丢草稿与焦点。</p>
         <button type="button" class="btn-secondary" data-action="trigger-briefing">展示一次范围简报</button>
       </div>
     </div>
@@ -1887,13 +2003,34 @@ function bindEvents() {
     if (dismissBtn) {
       ui.briefingDismissedOnce = true;
       ui.showBriefingDemo = false;
+      ui.briefingExpanded = false;
       try {
         window.localStorage.setItem(BRIEFING_STORAGE_KEY, '1');
       } catch {
         // ignore
       }
       renderInlineNotices();
-      showToast('已跳过本次提示（未改动任何权限或草稿）');
+      showToast('已跳过本次范围简报（未改动任何权限或草稿）');
+      return;
+    }
+
+    if (e.target.closest('[data-action="expand-briefing"]')) {
+      ui.briefingExpanded = true;
+      renderInlineNotices();
+      return;
+    }
+
+    if (e.target.closest('[data-action="collapse-briefing"]')) {
+      ui.briefingExpanded = false;
+      renderInlineNotices();
+      return;
+    }
+
+    if (e.target.closest('[data-action="open-members"]')) {
+      ui.drawerOpen = true;
+      ui.activeTab = 'members';
+      renderTopbar();
+      renderInspector();
       return;
     }
 
@@ -1910,6 +2047,24 @@ function bindEvents() {
   els.jumpLatest?.addEventListener('click', () => scrollStreamToBottom('smooth'));
 
   els.messageStream.addEventListener('click', (e) => {
+    if (e.target.closest('[data-action="open-members"]')) {
+      ui.drawerOpen = true;
+      ui.activeTab = 'members';
+      renderTopbar();
+      renderInspector();
+      return;
+    }
+
+    if (e.target.closest('[data-action="retry-live"]')) {
+      connectLiveMode();
+      return;
+    }
+
+    if (e.target.closest('[data-action="focus-composer"]')) {
+      els.composerInput.focus();
+      return;
+    }
+
     const quoteBtn = e.target.closest('[data-quote-id]');
     if (quoteBtn && ui.mode !== DATA_MODE.AH01_REAL_READONLY) {
       const msg = ui.snapshot.messages.find((m) => m.message_id === quoteBtn.dataset.quoteId);
@@ -1981,7 +2136,12 @@ function bindEvents() {
         handleSend();
       } else if (els.composerInput.value.trim()) {
         persistDraft(true, { resetRequestId: false });
-        showToast('现在没有可用的成员，已为您保存本机草稿');
+        const totalNative = getNativeAgents().length;
+        showToast(
+          totalNative === 0
+            ? '尚未接入成员，已为你保存本机草稿'
+            : '现在没有可用的成员，已为你保存本机草稿',
+        );
       }
     }
   });
@@ -2103,8 +2263,9 @@ function bindEvents() {
     if (triggerBriefing) {
       ui.briefingDismissedOnce = false;
       ui.showBriefingDemo = true;
+      ui.briefingExpanded = false;
       renderInlineNotices();
-      showToast('已在顶部展示一次可跳过的范围简报');
+      showToast('已在顶部展示范围简报');
     }
   });
 
@@ -2135,16 +2296,16 @@ function bindEvents() {
         mockTransport.setUnattendedProactive(e.target.checked);
         showToast(
           e.target.checked
-            ? '已开启无人值守主动交流（演示）'
-            : '已关闭无人值守主动交流',
+            ? '已开启安静时主动发言（演示，仅在群里安静时生效）'
+            : '已关闭安静时主动发言（你发话与成员互聊不受影响）',
         );
       } else if (ui.mode === DATA_MODE.HTTP_LIVE && !ui.snapshot.service_unavailable) {
         try {
           const actual = await liveTransport.setUnattendedProactive(e.target.checked);
           showToast(
             actual
-              ? '已开启无人值守主动交流'
-              : '已关闭无人值守主动交流',
+              ? '已开启安静时主动发言（仅在群里安静时生效）'
+              : '已关闭安静时主动发言（你发话与成员互聊不受影响）',
           );
         } catch (err) {
           e.target.checked = ui.snapshot.unattended_proactive_enabled;

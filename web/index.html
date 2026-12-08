@@ -21,7 +21,7 @@
                 <h1 class="topbar__title" id="group-title">唯一公共群</h1>
                 <span class="host-tag" id="host-tag">本机公共群</span>
               </div>
-              <p class="topbar__subtitle" id="group-subtitle">交流、陪伴与获准工作共用一个自然入口</p>
+              <p class="topbar__subtitle" id="group-subtitle">聊天、陪伴与工作共用一个自然入口</p>
             </div>
           </div>
 
@@ -43,8 +43,8 @@
         <footer class="composer-wrap" aria-label="消息与本机草稿输入区">
           <!-- 跳到最新：不在底部时出现；有新消息时只显示条数 -->
           <button type="button" class="jump-latest hidden" id="jump-latest" aria-label="跳到最新消息">↓</button>
-          <!-- 排队待发的消息（独立在编辑区上方，与下方未点发送的草稿/引用清晰分界） -->
-          <div class="outbox hidden" id="outbox" role="region" aria-label="排队待发的消息" aria-live="polite"></div>
+          <!-- 待发队列（独立在编辑区上方，与下方未点发送的本机草稿/引用清晰分界） -->
+          <div class="outbox hidden" id="outbox" role="region" aria-label="待发队列" aria-live="polite"></div>
 
           <!-- 当前草稿的受众条 + 快捷点名 -->
           <div class="audience-bar">
@@ -120,7 +120,7 @@
               </div>
               <p class="eng-note mono" id="source-note">当前为本地模拟数据，不代表真实连接。</p>
               <div class="mode-switch" role="group" aria-label="切换数据来源模式">
-                <button type="button" id="btn-mode-mock" class="btn-ghost-xs is-active">模拟样本 S1–S5</button>
+                <button type="button" id="btn-mode-mock" class="btn-ghost-xs is-active">模拟样本 S1–S6</button>
                 <button type="button" id="btn-mode-ah01" class="btn-ghost-xs">AH-01 单成员实证 (3a788193)</button>
                 <button type="button" id="btn-mode-live" class="btn-ghost-xs">v0.2 同源接驳</button>
               </div>

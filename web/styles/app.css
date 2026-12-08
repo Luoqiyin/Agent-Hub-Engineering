@@ -1344,12 +1344,13 @@ textarea {
 .tab-btn {
   border: none;
   background: transparent;
-  padding: 11px 10px;
-  font-size: 13px;
+  padding: 11px 8px;
+  font-size: 12.5px;
   color: var(--ink-muted);
   border-bottom: 2px solid transparent;
   cursor: pointer;
   font-weight: 500;
+  white-space: nowrap;
 }
 
 .tab-btn.is-active {
@@ -1625,6 +1626,162 @@ textarea {
   min-height: 30px;
 }
 
+/* 设置页样式 */
+.settings-shortcut {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 11px;
+  border-radius: var(--radius-md);
+  border: 1px dashed var(--border-strong);
+  background: var(--bg-elevated);
+}
+
+.setting-item {
+  margin-bottom: 8px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-elevated);
+  font-size: 12.5px;
+}
+
+.setting-item__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 4px;
+}
+
+.setting-meta {
+  font-size: 11.5px;
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.setting-member-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.toggle-row--plain {
+  padding: 0;
+  border: none;
+  background: transparent;
+}
+
+.setting-mode-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+
+.setting-item__controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 8px;
+  flex-wrap: wrap;
+}
+
+.setting-input-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.setting-number-input {
+  width: 82px;
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  min-height: 30px;
+}
+
+.setting-text-input {
+  flex: 1 1 140px;
+  min-width: 0;
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  font: inherit;
+  min-height: 30px;
+}
+
+.setting-number-input.is-invalid,
+.setting-text-input.is-invalid {
+  border-color: var(--status-guard);
+  background: var(--status-guard-bg);
+}
+
+.setting-unit {
+  font-size: 12px;
+  color: var(--ink-secondary);
+}
+
+.setting-item__btns {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.chip-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.setting-error {
+  margin-top: 6px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  background: var(--status-guard-bg);
+  border: 1px solid var(--status-guard-border);
+  color: var(--status-guard);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.settings-advanced {
+  margin-top: 8px;
+  padding: 9px 11px;
+  border-radius: var(--radius-md);
+  border: 1px dashed var(--border-strong);
+  background: var(--bg-surface);
+}
+
+.settings-advanced__summary {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+  cursor: pointer;
+  user-select: none;
+}
+
+.settings-advanced__summary:hover {
+  color: var(--ink-primary);
+}
+
+.settings-advanced__body {
+  margin-top: 10px;
+}
+
+.settings-advanced__body .setting-item:last-child {
+  margin-bottom: 0;
+}
+
 .member-sim-controls {
   display: flex;
   gap: 6px;
@@ -1812,10 +1969,10 @@ textarea {
   margin-bottom: 4px;
 }
 
-/* Toast（顶栏正下方居中，不遮挡顶栏状态与底部发送按钮） */
+/* Toast（置于顶部横幅下方居中，绝不遮挡顶栏、顶部横幅与底部发送按钮） */
 .toast-region {
   position: fixed;
-  top: calc(var(--drawer-top, 56px) + 8px);
+  top: var(--toast-top, calc(var(--drawer-top, 56px) + 8px));
   left: 50%;
   transform: translateX(-50%);
   display: flex;
@@ -2092,14 +2249,34 @@ textarea {
   }
 
   .inspector__tabs {
-    padding: 0 8px;
-    gap: 2px;
+    padding: 0 6px;
+    gap: 0;
   }
 
   .tab-btn {
-    padding: 10px 8px;
-    font-size: 12.5px;
+    padding: 10px 6px;
+    font-size: 12px;
     white-space: nowrap;
+  }
+
+  .setting-item__controls {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .setting-text-input {
+    width: 100%;
+    flex: none;
+  }
+
+  .setting-item__btns {
+    justify-content: flex-end;
+  }
+
+  .setting-item__btns .chip-btn,
+  .setting-mode-row .chip-btn {
+    padding: 5px 10px;
+    font-size: 12px;
   }
 
   .inspector__body {

@@ -4,7 +4,13 @@ import { join } from 'node:path'
 import { openGroupHost } from '../../group/host.mjs'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { applyV02ChangeFrame, normalizeV02Snapshot, pruneDanglingReferences, PublicGroupHttpTransport } from './transport.js'
+import {
+  applyV02ChangeFrame,
+  MockHubTransport,
+  normalizeV02Snapshot,
+  pruneDanglingReferences,
+  PublicGroupHttpTransport,
+} from './transport.js'
 import { LocalDraftStore } from './draft-store.js'
 
 test('live endpoint delta updates the two native members and removes revoked history', () => {
@@ -311,4 +317,146 @@ test('LocalDraftStore stores id-only quote without caching author_name or excerp
   assert.equal(loaded.text, '用户自写草稿');
   assert.deepEqual(loaded.replyTo, { message_id: 'msg_secret' });
   assert.equal(loaded.pendingClientRequestId, 'req-stable-1');
+});
+
+test('normalizeV02Snapshot and applyV02ChangeFrame carry and update settings', () => {
+  const initial = normalizeV02Snapshot({
+    ...makeHostSnapshot(),
+    settings: {
+      autonomy: { hard_cap_percent: 80, budget_mode: 'cap_only' },
+      names: { human: '阿明', members: { mem_shenbai: '小白' } },
+    },
+  });
+  assert.equal(initial.settings.autonomy.hard_cap_percent, 80);
+  assert.equal(initial.settings.autonomy.budget_mode, 'cap_only');
+  assert.equal(initial.settings.autonomy.stale_minutes, 15);
+  assert.equal(initial.settings.names.human, '阿明');
+  assert.equal(initial.settings.names.members.mem_shenbai, '小白');
+
+  const updated = applyV02ChangeFrame(initial, {
+    type: 'group.changed',
+    cursor: 'cur-settings',
+    group: {
+      authority_version: 4,
+      settings: {
+        autonomy: { hard_cap_percent: 75, budget_mode: 'pace', stale_minutes: 30 },
+        names: { human: '甲', members: {} },
+      },
+    },
+    upsert_messages: [],
+    remove_message_ids: [],
+  });
+  assert.equal(updated.settings.autonomy.hard_cap_percent, 75);
+  assert.equal(updated.settings.autonomy.budget_mode, 'pace');
+  assert.equal(updated.settings.autonomy.stale_minutes, 30);
+  assert.equal(updated.settings.names.human, '甲');
+  assert.deepEqual(updated.settings.names.members, {});
+});
+
+test('PublicGroupHttpTransport.setAutonomy and setNames PATCH /controls, update snapshot, and translate 400 errors', async (t) => {
+  const transport = new PublicGroupHttpTransport('/api/v1/public-group');
+  transport.active = true;
+  transport.snapshot = normalizeV02Snapshot(makeHostSnapshot());
+
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async (url, options = {}) => {
+    calls.push({ url, method: options.method || 'GET', body: options.body ? JSON.parse(options.body) : null });
+    if (options.method === 'PATCH') {
+      const payload = JSON.parse(options.body);
+      if (payload.autonomy?.hard_cap_percent === 99) {
+        return Response.json({ error: 'invalid_autonomy', field: 'autonomy.hard_cap_percent' }, { status: 400 });
+      }
+      if (payload.names?.members?.mem_shenbai === '闭崽') {
+        return Response.json({ error: 'duplicate_name', field: 'names.members.mem_shenbai' }, { status: 400 });
+      }
+      if (payload.autonomy) {
+        return Response.json({
+          authority_version: 2,
+          settings: {
+            autonomy: { ...transport.snapshot.settings.autonomy, ...payload.autonomy },
+            autonomy_defaults: transport.snapshot.settings.autonomy_defaults,
+            names: transport.snapshot.settings.names,
+          },
+        });
+      }
+      if (payload.names) {
+        return Response.json({
+          authority_version: 3,
+          settings: {
+            autonomy: transport.snapshot.settings.autonomy,
+            autonomy_defaults: transport.snapshot.settings.autonomy_defaults,
+            names: { human: payload.names.human || '甲', members: payload.names.members || {} },
+          },
+        });
+      }
+    }
+    return Response.json({ type: 'no_change', cursor: transport.snapshot.cursor });
+  });
+
+  const nextSettings = await transport.setAutonomy({ hard_cap_percent: 82, idle_first_minutes: 15 });
+  assert.equal(nextSettings.autonomy.hard_cap_percent, 82);
+  assert.equal(nextSettings.autonomy.idle_first_minutes, 15);
+  assert.equal(transport.snapshot.authority_version, 2);
+  assert.deepEqual(calls[0], {
+    url: '/api/v1/public-group/controls',
+    method: 'PATCH',
+    body: { autonomy: { hard_cap_percent: 82, idle_first_minutes: 15 } },
+  });
+
+  await assert.rejects(() => transport.setAutonomy({ hard_cap_percent: 99 }), /额度上限.*50–95%/);
+
+  const afterRename = await transport.setNames({ human: '小林', members: { mem_shenbai: '小白' } });
+  assert.equal(afterRename.names.human, '小林');
+  assert.equal(transport.snapshot.members.find((m) => m.member_id === 'mem_jia').display_name, '小林');
+  assert.equal(transport.snapshot.members.find((m) => m.member_id === 'mem_shenbai').display_name, '小白');
+  assert.equal(transport.snapshot.members.find((m) => m.member_id === 'mem_shenbai').avatar_char, '小');
+
+  await assert.rejects(() => transport.setNames({ members: { mem_shenbai: '闭崽' } }), /重名/);
+});
+
+test('MockHubTransport.setAutonomy and setNames validate, reset defaults, and propagate renamed authors', () => {
+  const mock = new MockHubTransport();
+  const rev0 = mock.getSnapshot().authority_version;
+
+  mock.setAutonomy({ hard_cap_percent: 85, budget_mode: 'cap_only' });
+  const snap1 = mock.getSnapshot();
+  assert.equal(snap1.settings.autonomy.hard_cap_percent, 85);
+  assert.equal(snap1.settings.autonomy.budget_mode, 'cap_only');
+  assert.equal(snap1.authority_version, rev0 + 1);
+
+  // No-op does not bump authority_version
+  mock.setAutonomy({ hard_cap_percent: 85 });
+  assert.equal(mock.getSnapshot().authority_version, rev0 + 1);
+
+  // null restores default
+  mock.setAutonomy({ hard_cap_percent: null });
+  assert.equal(mock.getSnapshot().settings.autonomy.hard_cap_percent, 90);
+
+  // Out-of-range throws
+  assert.throws(() => mock.setAutonomy({ hard_cap_percent: 40 }), /50–95%/);
+
+  // Rename human and member
+  mock.setNames({ human: '阿明', members: { mem_shenbai: '小白' } });
+  const snap2 = mock.getSnapshot();
+  assert.equal(snap2.members.find((m) => m.kind === 'human').display_name, '阿明');
+  assert.equal(snap2.members.find((m) => m.kind === 'human').avatar_char, '阿');
+  assert.equal(snap2.members.find((m) => m.member_id === 'mem_shenbai').display_name, '小白');
+  assert.equal(snap2.members.find((m) => m.member_id === 'mem_shenbai').avatar_char, '小');
+
+  // Case-insensitive duplicate and @ rejected
+  assert.throws(() => mock.setNames({ members: { mem_bizai: '小白' } }), /重名/);
+  assert.throws(() => mock.setNames({ human: '阿@明' }), /不能包含 @/);
+
+  // Sending a message uses renamed human author
+  const sent = mock.sendMessage({ body: '你好小白', mentionedIds: ['mem_shenbai'] });
+  assert.equal(sent.ok, true);
+  assert.equal(sent.message.author.display_name, '阿明');
+  assert.equal(sent.message.author.avatar_char, '阿');
+  mock.clearTimers();
+
+  // null / empty restores default name
+  mock.setNames({ human: null, members: { mem_shenbai: '' } });
+  const snap3 = mock.getSnapshot();
+  assert.equal(snap3.members.find((m) => m.kind === 'human').display_name, '甲');
+  assert.equal(snap3.members.find((m) => m.member_id === 'mem_shenbai').display_name, '深白');
 });

@@ -23,6 +23,16 @@ import { LocalDraftStore, generateClientRequestId } from './draft-store.js';
 import { OUTBOX_STATE, Outbox, flushOutbox } from './outbox.js';
 import { extractMentionedIds } from './mentions.js';
 import { planInlineNotices } from './notices.js';
+import {
+  AUTONOMY_DEFAULTS,
+  AUTONOMY_FIELD_LABELS,
+  AUTONOMY_LIMITS,
+  BUDGET_MODE_LABELS,
+  firstAvatarChar,
+  normalizeSettings,
+  validateAutonomyField,
+  validateMemberName,
+} from './settings.js';
 import { SCENARIOS } from './mock-scenarios.js';
 import {
   Ah01ReadOnlyTransport,
@@ -74,6 +84,9 @@ const ui = {
   flushProgress: null,
   queueStop: null,
   quietDraft: null,
+  settingsDraft: {},
+  settingsErrors: {},
+  settingsAdvancedOpen: false,
   networkSuspectUntil: 0,
   flushNotBefore: 0,
   wasOffline: null,
@@ -121,6 +134,7 @@ const els = {
   inspectorDrawer: document.getElementById('inspector-drawer'),
   tabButtons: Array.from(document.querySelectorAll('.tab-btn')),
   panelMembers: document.getElementById('panel-members'),
+  panelSettings: document.getElementById('panel-settings'),
   panelEvidence: document.getElementById('panel-evidence'),
   panelScope: document.getElementById('panel-scope'),
   toastRegion: document.getElementById('toast-region'),
@@ -236,10 +250,24 @@ function cleanPauseReasonForHuman(autonomyReason, cleanedQuotaReason, isUnknown)
   return `已暂停主动发言（${raw}；你发话时照常回复）`;
 }
 
+function currentMemberDisplay(memberId, fallbackName, fallbackAvatarChar) {
+  const m = (ui.snapshot.members || []).find((x) => x.member_id === memberId);
+  const name = m?.display_name || fallbackName || memberId || '成员';
+  const avatarChar = m?.avatar_char || fallbackAvatarChar || firstAvatarChar(name);
+  return { name, avatarChar };
+}
+
+function getCurrentSettings() {
+  return normalizeSettings(ui.snapshot.settings, ui.snapshot.members || []);
+}
+
 // 成员实际所用模型的真实额度：服务端只给读到的数，读不到必须写「未知」并带原因，不推定、不省略读取时间
 function friendlyQuota(member) {
   if (!member || member.kind === 'human' || !('quota' in member)) return null;
   const q = member.quota;
+  const { autonomy } = getCurrentSettings();
+  const hardCap = autonomy.hard_cap_percent ?? AUTONOMY_DEFAULTS.hard_cap_percent;
+  const staleMinutes = autonomy.stale_minutes ?? AUTONOMY_DEFAULTS.stale_minutes;
   if (!q) {
     return {
       isUnknown: true,
@@ -247,6 +275,7 @@ function friendlyQuota(member) {
       windows: [],
       reason: '尚未读取',
       pauseText: '',
+      hardCap,
     };
   }
   // 多账号（服务端自动识别）：月窗口是所有计入账号的合计，满额是 账号数 × 100%
@@ -257,10 +286,10 @@ function friendlyQuota(member) {
       const pct = Math.round(w.used_percent);
       const pooled = w.key === 'monthly' && accountCount > 1;
       const full = pooled ? 100 * accountCount : 100;
-      // 自主活动预算：按窗口已过去的时间比例给（服务端算好；算不出时为 null，只按 90% 上限）
+      // 自主活动预算：按窗口已过去的时间比例给（服务端算好；算不出时为 null，只按额度上限）
       const budget = typeof w.budget_percent === 'number' ? Math.round(w.budget_percent) : null;
       const ahead = budget !== null && w.used_percent > w.budget_percent;
-      const level = pct >= full ? 'danger' : (!pooled && pct >= 90) || ahead ? 'warn' : 'ok';
+      const level = pct >= full ? 'danger' : (!pooled && pct >= hardCap) || ahead ? 'warn' : 'ok';
       return {
         label: pooled ? `${QUOTA_WINDOW_LABELS[w.key] || w.key}合计` : QUOTA_WINDOW_LABELS[w.key] || w.key,
         percent: pct,
@@ -269,24 +298,22 @@ function friendlyQuota(member) {
         derivedStart: w.start_source === 'derived',
       };
     });
-  // 读数超过 15 分钟按未知处理（与服务端判定同一口径）：旧数不当现在的余量显示（N14 §2、N16-V23）
+  // 读数超过过期时间按未知处理（与服务端判定同一口径）：旧数不当现在的余量显示（N14 §2、N16-V23）
   const ageMs = q.observed_at ? Date.now() - Date.parse(q.observed_at) : NaN;
-  const stale = windows.length > 0 && Number.isFinite(ageMs) && ageMs > QUOTA_STALE_AFTER_MS;
+  const stale = windows.length > 0 && Number.isFinite(ageMs) && ageMs > staleMinutes * 60_000;
   const isUnknown = windows.length === 0 || stale;
   const observedAt = q.observed_at ? `读于 ${formatObservedAt(q.observed_at)}` : '';
   const cleanedReason = cleanQuotaReasonForHuman(q.reason);
   const reason = stale
-    ? `最近一次读数在 ${formatAge(ageMs)}前，已超过 15 分钟，按未知处理${cleanedReason ? `（${cleanedReason}）` : ''}`
+    ? `最近一次读数在 ${formatAge(ageMs)}前，已超过 ${staleMinutes} 分钟，按未知处理${cleanedReason ? `（${cleanedReason}）` : ''}`
     : isUnknown
       ? (cleanedReason || '暂未读到真实额度')
       : cleanedReason;
   const pauseText = q.autonomy_allowed === false && q.autonomy_reason
     ? cleanPauseReasonForHuman(q.autonomy_reason, cleanedReason, isUnknown)
     : '';
-  return { isUnknown, observedAt, windows: stale ? [] : windows, reason, pauseText };
+  return { isUnknown, observedAt, windows: stale ? [] : windows, reason, pauseText, hardCap };
 }
-
-const QUOTA_STALE_AFTER_MS = 15 * 60_000;
 
 function formatObservedAt(iso) {
   const at = new Date(iso);
@@ -328,7 +355,7 @@ function renderMemberQuotaHtml(member) {
     .map(
       (w) =>
         `<span class="quota-chip quota-chip--${w.level}" title="${escapeHtml(w.budget === null
-          ? '不知道这个窗口何时刷新，主动发言只按 90% 上限'
+          ? `不知道这个窗口何时刷新，主动发言只按 ${quota.hardCap}% 上限`
           : `主动发言预算按这个窗口已过去的时间算，已用超过它就暂停主动发言。${w.derivedStart
             ? '服务商没有给窗口起点，起点按刷新时间倒推。'
             : '窗口起点来自服务商。'}`)}">${escapeHtml(w.label)} <strong>${w.percent}%</strong>${
@@ -468,6 +495,9 @@ function syncDrawerOffset() {
   const rect = els.topbar.getBoundingClientRect();
   const topPx = Math.max(0, Math.round(rect.bottom));
   document.documentElement.style.setProperty('--drawer-top', `${topPx}px`);
+  const noticesBottom = els.inlineNotices ? Math.round(els.inlineNotices.getBoundingClientRect().bottom) : topPx;
+  const toastTop = Math.max(topPx, noticesBottom) + 8;
+  document.documentElement.style.setProperty('--toast-top', `${toastTop}px`);
 }
 
 function setDrawerOpen(open) {
@@ -718,7 +748,9 @@ function renderOutbox() {
         let quoteTag = '';
         if (item.replyToId) {
           const refMsg = (ui.snapshot.messages || []).find((m) => m.message_id === item.replyToId);
-          const refAuthor = refMsg?.author?.display_name || '';
+          const refAuthor = refMsg
+            ? currentMemberDisplay(refMsg.author?.member_id, refMsg.author?.display_name).name
+            : '';
           quoteTag = `<span class="outbox__quote-tag">${escapeHtml(refAuthor ? `引用 ${refAuthor}` : '含引用')}</span>`;
         }
         const state = item.state === OUTBOX_STATE.SENDING
@@ -965,6 +997,7 @@ function renderInlineNotices() {
   }
 
   els.inlineNotices.innerHTML = cards.join('');
+  syncDrawerOffset();
 }
 
 // 消息流的贴底与新消息提示：在底部时新消息来了继续贴底；在看上面时位置不动，按钮上计新消息条数
@@ -1104,19 +1137,38 @@ function renderMessageStream() {
   for (const msg of messages) {
     const isHuman = msg.author.kind === 'human';
     const isSelected = ui.selectedMessageId === msg.message_id;
+    const authorDisplay = currentMemberDisplay(
+      msg.author.member_id,
+      msg.author.display_name,
+      msg.author.avatar_char,
+    );
+
+    const quotedRefMsg = msg.reply_to
+      ? messages.find((m) => m.message_id === msg.reply_to.message_id)
+      : null;
+    const quotedAuthorName = quotedRefMsg
+      ? currentMemberDisplay(quotedRefMsg.author.member_id, quotedRefMsg.author.display_name).name
+      : msg.reply_to?.author_name || msg.reply_to?.message_id || '';
 
     const quoteHtml = msg.reply_to
       ? `
         <button type="button" class="msg-quote" data-jump-id="${escapeHtml(msg.reply_to.message_id)}" title="跳转到原消息">
-          <span class="msg-quote__author">引用 ${escapeHtml(msg.reply_to.author_name || msg.reply_to.message_id)}</span>
+          <span class="msg-quote__author">引用 ${escapeHtml(quotedAuthorName)}</span>
           <span class="msg-quote__text">${escapeHtml(msg.reply_to.excerpt || '')}</span>
         </button>
       `
       : '';
 
+    const followupRefMsg = msg.natural_followup_of_message_id
+      ? messages.find((m) => m.message_id === msg.natural_followup_of_message_id)
+      : null;
+    const followupAuthorName = followupRefMsg
+      ? currentMemberDisplay(followupRefMsg.author.member_id, followupRefMsg.author.display_name).name
+      : msg.natural_followup_author;
+
     const followupChip =
-      msg.natural_followup_of_message_id && msg.natural_followup_author
-        ? `<span class="followup-chip">承接自 ${escapeHtml(msg.natural_followup_author)}</span>`
+      msg.natural_followup_of_message_id && followupAuthorName
+        ? `<span class="followup-chip">承接自 ${escapeHtml(followupAuthorName)}</span>`
         : msg.natural_followup_of_message_id
           ? `<span class="followup-chip">自然承接</span>`
           : '';
@@ -1125,43 +1177,44 @@ function renderMessageStream() {
     const authorPlatform = friendlyPlatformLabel(msg.author);
     const receiptSummary = isHuman
       ? `<span class="receipt-tag">${escapeHtml(hostReceiptLabel)}</span>`
-      : `<span class="receipt-tag">作者：${escapeHtml(msg.author.display_name)} · ${escapeHtml(authorPlatform)}</span>`;
+      : `<span class="receipt-tag">作者：${escapeHtml(authorDisplay.name)} · ${escapeHtml(authorPlatform)}</span>`;
 
     const outcomePills = [];
     for (const d of msg.receipt?.deliveries || []) {
+      const targetName = currentMemberDisplay(d.member_id, d.display_name).name;
       if (d.outcome_kind === OUTCOME_KIND.LEGITIMATE_SILENCE) {
         outcomePills.push(`
           <button type="button" class="outcome-pill outcome-pill--silence" data-inspect-id="${escapeHtml(msg.message_id)}">
             <span class="outcome-badge">保持安静</span>
-            <span>${escapeHtml(d.display_name)}已看消息，选择暂不发言${d.reason ? ` · 成员说明：${escapeHtml(d.reason)}` : ''}</span>
+            <span>${escapeHtml(targetName)}已看消息，选择暂不发言${d.reason ? ` · 成员说明：${escapeHtml(d.reason)}` : ''}</span>
           </button>
         `);
       } else if (d.outcome_kind === OUTCOME_KIND.UNKNOWN_OUTCOME) {
         outcomePills.push(`
           <button type="button" class="outcome-pill outcome-pill--unknown" data-inspect-id="${escapeHtml(msg.message_id)}">
             <span class="outcome-badge">结果未确认</span>
-            <span>${escapeHtml(d.display_name)} · ${escapeHtml(friendlyDeliveryReason(d))}</span>
+            <span>${escapeHtml(targetName)} · ${escapeHtml(friendlyDeliveryReason(d))}</span>
           </button>
         `);
       } else if (d.outcome_kind === OUTCOME_KIND.UNREACHABLE) {
         outcomePills.push(`
           <button type="button" class="outcome-pill outcome-pill--unreachable" data-inspect-id="${escapeHtml(msg.message_id)}">
             <span class="outcome-badge">未送达</span>
-            <span>${escapeHtml(d.display_name)}当前暂不可用，未由他人代发</span>
+            <span>${escapeHtml(targetName)}当前暂不可用，未由他人代发</span>
           </button>
         `);
       } else if (d.outcome_kind === OUTCOME_KIND.PENDING) {
         outcomePills.push(`
           <button type="button" class="outcome-pill outcome-pill--pending" data-inspect-id="${escapeHtml(msg.message_id)}">
             <span class="outcome-badge">等待回复</span>
-            <span>已发给 ${escapeHtml(d.display_name)}，正在等待回复…</span>
+            <span>已发给 ${escapeHtml(targetName)}，正在等待回复…</span>
           </button>
         `);
       } else if (d.outcome_kind === OUTCOME_KIND.BLOCKED_BY_POLICY) {
         outcomePills.push(`
           <button type="button" class="outcome-pill outcome-pill--guard" data-inspect-id="${escapeHtml(msg.message_id)}">
             <span class="outcome-badge">已拦截</span>
-            <span>${escapeHtml(d.display_name)} · ${escapeHtml(d.reason || '受当前范围限制')}</span>
+            <span>${escapeHtml(targetName)} · ${escapeHtml(d.reason || '受当前范围限制')}</span>
           </button>
         `);
       } else if (d.outcome_kind === OUTCOME_KIND.EFFECT_COMMITTED) {
@@ -1196,8 +1249,8 @@ function renderMessageStream() {
         <div class="msg-card ${isHuman ? 'msg-card--human' : 'msg-card--agent'} ${isSelected ? 'msg-card--selected' : ''}">
           <div class="msg-header">
             <div class="msg-author">
-              <span class="avatar-badge avatar-badge--${escapeHtml(msg.author.avatar_key || 'human')}">${escapeHtml(msg.author.avatar_char || '?')}</span>
-              <span class="author-name">${escapeHtml(msg.author.display_name)}</span>
+              <span class="avatar-badge avatar-badge--${escapeHtml(msg.author.avatar_key || 'human')}">${escapeHtml(authorDisplay.avatarChar)}</span>
+              <span class="author-name">${escapeHtml(authorDisplay.name)}</span>
               <span class="platform-chip">${escapeHtml(authorPlatform)}</span>
               ${followupChip}
             </div>
@@ -1270,11 +1323,9 @@ function renderComposerState() {
     els.audienceDot.classList.add('audience-dot--zero');
     els.audiencePreview.textContent = '当前处于无权读者视角（只读）';
   } else if (readiness.level === READINESS.DEGRADED_ZERO) {
+    // 顶部横幅已说明「当前 0 名成员可用 / 已接入」，此处不再重复同一句，只表明当前动作范围
     els.audienceDot.classList.add('audience-dot--zero');
-    els.audiencePreview.textContent =
-      readiness.totalNative === 0
-        ? '尚未接入成员，当前内容仅存为本机草稿'
-        : `现在没有可用的成员，消息暂时发不出去，草稿会保留${mentionEcho}`;
+    els.audiencePreview.textContent = `仅保存为本机草稿${mentionEcho}`;
   } else if (readiness.level === READINESS.DEGRADED_SINGLE) {
     els.audienceDot.classList.add('audience-dot--warn');
     const online = nativeAgents.find((m) => m.availability === AVAILABILITY.AVAILABLE);
@@ -1291,7 +1342,10 @@ function renderComposerState() {
   const currentQuote = ui.snapshot.messages?.find((message) => message.message_id === ui.replyTo?.message_id);
   if (currentQuote && !isAh01) {
     els.quoteBar.classList.remove('hidden');
-    els.quoteAuthor.textContent = currentQuote.author?.display_name || currentQuote.author?.member_id || '成员';
+    els.quoteAuthor.textContent = currentMemberDisplay(
+      currentQuote.author?.member_id,
+      currentQuote.author?.display_name,
+    ).name;
     els.quoteExcerpt.textContent = String(currentQuote.body || '').slice(0, 60);
   } else {
     els.quoteBar.classList.add('hidden');
@@ -1330,13 +1384,11 @@ function renderComposerState() {
     els.composerInput.placeholder = '输入内容后点「排队发送」；未点发送的将保留为本机草稿…（Shift+Enter 换行）';
     els.composerFootnote.textContent = '上方「待发队列」重连后按序自动发出；输入框内未点发送的为本机草稿，不会自动发出。';
   } else if (readiness.availableCount === 0) {
-    if (readiness.totalNative === 0) {
-      els.composerInput.placeholder = '尚未接入成员，可以先在这里写本机草稿…（Shift+Enter 换行）';
-      els.composerFootnote.textContent = '接入成员后即可在群里发送；现在按 Enter 或点「仅存本机草稿」只保存在本机，绝不会自动发出。';
-    } else {
-      els.composerInput.placeholder = '现在没有可用的成员，输入内容会自动存为本机草稿…（Shift+Enter 换行）';
-      els.composerFootnote.textContent = '现在没有可用的成员，消息暂时发不出去；按 Enter 或点「仅存本机草稿」会保存到本机，绝不会自动发出。';
-    }
+    els.composerInput.placeholder =
+      readiness.totalNative === 0
+        ? '可以先在这里写本机草稿…（Shift+Enter 换行）'
+        : '先写点什么存作本机草稿…（Shift+Enter 换行）';
+    els.composerFootnote.textContent = '按 Enter 或点「仅存本机草稿」保存在本机浏览器，刷新不丢失，绝不会自动发出。';
   } else {
     els.composerInput.placeholder = '在群里聊点什么，或输入 @名字 点名…（按 Enter 发送，Shift+Enter 换行）';
     els.composerFootnote.textContent = '按 Enter 或点击「发送」提交；未点发送的内容为本机草稿，刷新不丢失，绝不自动发出。';
@@ -1350,10 +1402,12 @@ function renderInspector() {
     btn.setAttribute('aria-selected', String(active));
   }
   els.panelMembers.classList.toggle('hidden', ui.activeTab !== 'members');
+  els.panelSettings.classList.toggle('hidden', ui.activeTab !== 'settings');
   els.panelEvidence.classList.toggle('hidden', ui.activeTab !== 'evidence');
   els.panelScope.classList.toggle('hidden', ui.activeTab !== 'scope');
 
   renderMembersPanel();
+  renderSettingsPanel();
   renderEvidencePanel();
   renderScopePanel();
 }
@@ -1470,15 +1524,259 @@ function renderMembersPanel() {
     ${viewerSwitchHtml}
     ${connectionDrillHtml}
     <div class="panel-section">
-      <h2 class="panel-section__title">主动发言设置</h2>
-      <label class="toggle-row">
-        <div>
-          <strong>安静时主动发言</strong>
-          <div class="notice-card__desc">只管群里安静时成员是否自己开新话题（默认关闭）。关掉不影响你发话后的回复，也不影响成员之间互相接话。</div>
+      <div class="settings-shortcut">
+        <span class="notice-card__desc">主动发言、休息时段与改名已统一移到「设置」页。</span>
+        <button type="button" class="chip-btn" data-action="open-settings">去设置</button>
+      </div>
+    </div>
+  `;
+}
+
+function renderSettingsPanel() {
+  const isAh01 = ui.mode === DATA_MODE.AH01_REAL_READONLY;
+  const isLive = ui.mode === DATA_MODE.HTTP_LIVE;
+  const disabled = isAh01 || (isLive && ui.snapshot.service_unavailable);
+  const off = disabled ? 'disabled' : '';
+  const settings = getCurrentSettings();
+  const { autonomy, autonomy_defaults: defaults, names } = settings;
+  const members = ui.snapshot.members || [];
+  const humanMember = members.find((m) => m.kind === 'human');
+  const nativeAgents = getNativeAgents();
+
+  const renderNumberSetting = ({ field, desc, min, max, unit }) => {
+    const label = AUTONOMY_FIELD_LABELS[field];
+    const currentVal = autonomy[field];
+    const defaultVal = defaults[field] ?? AUTONOMY_DEFAULTS[field];
+    const draftKey = `autonomy:${field}`;
+    const shownVal = Object.hasOwn(ui.settingsDraft, draftKey) ? ui.settingsDraft[draftKey] : String(currentVal);
+    const errText = ui.settingsErrors[draftKey] || '';
+    const isDefault = currentVal === defaultVal;
+    const minHint = field === 'idle_max_minutes' ? autonomy.idle_first_minutes : min;
+    return `
+      <div class="setting-item">
+        <div class="setting-item__head">
+          <strong>${escapeHtml(label)}</strong>
+          <span class="setting-meta">当前 ${currentVal}${unit} · 默认 ${defaultVal}${unit}</span>
         </div>
-        <input type="checkbox" class="toggle-checkbox" id="chk-unattended" ${ui.snapshot.unattended_proactive_enabled ? 'checked' : ''} ${isAh01 || (isLive && ui.snapshot.service_unavailable) ? 'disabled' : ''} />
-      </label>
-      ${renderQuietHoursHtml(isAh01 || (isLive && ui.snapshot.service_unavailable))}
+        <div class="notice-card__desc">${escapeHtml(desc)}（允许 ${minHint}–${max}${unit} 的整数）</div>
+        <div class="setting-item__controls">
+          <div class="setting-input-group">
+            <input
+              type="number"
+              inputmode="numeric"
+              step="1"
+              min="${minHint}"
+              max="${max}"
+              class="setting-number-input ${errText ? 'is-invalid' : ''}"
+              data-setting-input="${escapeHtml(draftKey)}"
+              aria-label="${escapeHtml(label)}"
+              value="${escapeHtml(shownVal)}"
+              ${off}
+            />
+            <span class="setting-unit">${escapeHtml(unit.trim())}</span>
+          </div>
+          <div class="setting-item__btns">
+            <button type="button" class="chip-btn" data-save-autonomy="${escapeHtml(field)}" ${off}>保存</button>
+            <button type="button" class="chip-btn" data-reset-autonomy="${escapeHtml(field)}" ${disabled || isDefault ? 'disabled' : ''}>恢复默认</button>
+          </div>
+        </div>
+        ${errText ? `<div class="setting-error" role="alert">${escapeHtml(errText)}</div>` : ''}
+      </div>
+    `;
+  };
+
+  const budgetModeErr = ui.settingsErrors['autonomy:budget_mode'] || '';
+  const budgetModeIsDefault = autonomy.budget_mode === defaults.budget_mode;
+  const unattendedEnabled = Boolean(ui.snapshot.unattended_proactive_enabled);
+
+  // 名字设置项
+  const humanDefault = humanMember?.default_display_name || '我';
+  const humanCurrent = humanMember?.display_name || names.human || humanDefault;
+  const humanKey = 'name:human';
+  const humanShown = Object.hasOwn(ui.settingsDraft, humanKey) ? ui.settingsDraft[humanKey] : humanCurrent;
+  const humanErr = ui.settingsErrors[humanKey] || '';
+  const humanIsDefault = humanCurrent === humanDefault;
+
+  const memberNameItemsHtml = nativeAgents.length
+    ? nativeAgents
+        .map((m) => {
+          const defName = m.default_display_name || m.display_name;
+          const draftKey = `name:${m.member_id}`;
+          const shown = Object.hasOwn(ui.settingsDraft, draftKey) ? ui.settingsDraft[draftKey] : m.display_name;
+          const err = ui.settingsErrors[draftKey] || '';
+          const isDefault = m.display_name === defName && !Object.hasOwn(names.members, m.member_id);
+          return `
+            <div class="setting-item">
+              <div class="setting-item__head">
+                <span class="setting-member-label">
+                  <span class="avatar-badge avatar-badge--${escapeHtml(m.avatar_key || 'dsh')}">${escapeHtml(m.avatar_char)}</span>
+                  <strong>${escapeHtml(m.display_name)}</strong>
+                  <span class="platform-chip">${escapeHtml(friendlyPlatformLabel(m))}</span>
+                </span>
+                <span class="setting-meta">默认：${escapeHtml(defName)}</span>
+              </div>
+              <div class="setting-item__controls">
+                <input
+                  type="text"
+                  maxlength="24"
+                  class="setting-text-input ${err ? 'is-invalid' : ''}"
+                  data-setting-input="${escapeHtml(draftKey)}"
+                  aria-label="${escapeHtml(m.display_name)}的新名字"
+                  placeholder="留空保存可恢复默认「${escapeHtml(defName)}」"
+                  value="${escapeHtml(shown)}"
+                  ${off}
+                />
+                <div class="setting-item__btns">
+                  <button type="button" class="chip-btn" data-save-name="${escapeHtml(m.member_id)}" ${off}>保存</button>
+                  <button type="button" class="chip-btn" data-reset-name="${escapeHtml(m.member_id)}" ${disabled || isDefault ? 'disabled' : ''}>恢复默认</button>
+                </div>
+              </div>
+              ${err ? `<div class="setting-error" role="alert">${escapeHtml(err)}</div>` : ''}
+            </div>
+          `;
+        })
+        .join('')
+    : '<p class="notice-card__desc" style="margin:6px 0 0;">接入本机 AI 成员后，可在这里修改每位成员在群里的名字。</p>';
+
+  // 额度来源只读汇总（指向成员状态卡片）
+  const quotaSourceNotes = [];
+  for (const m of nativeAgents) {
+    const q = m.quota;
+    if (!q) continue;
+    const inConfig = typeof q.accounts_in_config === 'number' ? q.accounts_in_config : 0;
+    const counted = typeof q.accounts_detected === 'number' ? q.accounts_detected : inConfig;
+    if (inConfig > 1 || (q.accounts_ended || 0) > 0) {
+      const current = q.current_account?.id ? `（当前在用 ${q.current_account.id}）` : '';
+      quotaSourceNotes.push(`${m.display_name}：识别到 ${inConfig} 个账号，${counted} 个计入月额度${current}，月满额 ${counted * 100}%`);
+    }
+  }
+
+  els.panelSettings.innerHTML = `
+    ${
+      isAh01
+        ? '<div class="timeline-item"><span class="notice-card__desc">历史记录只读视图下不可修改设置。</span></div>'
+        : isLive && ui.snapshot.service_unavailable
+          ? '<div class="timeline-item"><span class="notice-card__desc">本机服务暂未连接，连上后即可修改设置。</span></div>'
+          : ''
+    }
+
+    <div class="panel-section">
+      <h2 class="panel-section__title">主动发言</h2>
+
+      <div class="setting-item">
+        <label class="toggle-row toggle-row--plain">
+          <div>
+            <strong>安静时主动发言</strong>
+            <div class="setting-meta">当前：${unattendedEnabled ? '已开启' : '已关闭'} · 默认：关闭</div>
+            <div class="notice-card__desc">只管群里安静时成员是否自己开新话题。关掉不影响你发话后的回复，也不影响成员之间互相接话。</div>
+          </div>
+          <input type="checkbox" class="toggle-checkbox" id="chk-unattended" ${unattendedEnabled ? 'checked' : ''} ${off} />
+        </label>
+        ${
+          unattendedEnabled
+            ? `<div class="setting-item__btns" style="margin-top:6px;"><button type="button" class="chip-btn" data-reset-unattended ${off}>恢复默认（关闭）</button></div>`
+            : ''
+        }
+      </div>
+
+      ${renderQuietHoursHtml(disabled)}
+
+      <div class="setting-item">
+        <div class="setting-item__head">
+          <strong>${escapeHtml(AUTONOMY_FIELD_LABELS.budget_mode)}</strong>
+          <span class="setting-meta">当前：${escapeHtml(BUDGET_MODE_LABELS[autonomy.budget_mode])} · 默认：${escapeHtml(BUDGET_MODE_LABELS[defaults.budget_mode])}</span>
+        </div>
+        <div class="notice-card__desc">「按时间进度给预算」会按窗口已过去的时间给主动发言预算；「只看上限」则不按时间折算，只看下方额度上限。</div>
+        <div class="setting-mode-row" role="group" aria-label="主动发言预算方式">
+          <button type="button" class="chip-btn ${autonomy.budget_mode === 'pace' ? 'is-active' : ''}" data-budget-mode="pace" ${off}>按时间进度给预算</button>
+          <button type="button" class="chip-btn ${autonomy.budget_mode === 'cap_only' ? 'is-active' : ''}" data-budget-mode="cap_only" ${off}>只看上限</button>
+          <button type="button" class="chip-btn" data-reset-autonomy="budget_mode" ${disabled || budgetModeIsDefault ? 'disabled' : ''}>恢复默认</button>
+        </div>
+        ${budgetModeErr ? `<div class="setting-error" role="alert">${escapeHtml(budgetModeErr)}</div>` : ''}
+      </div>
+
+      ${renderNumberSetting({
+        field: 'hard_cap_percent',
+        desc: '任一额度窗口用到这个比例，就暂停主动发言',
+        ...AUTONOMY_LIMITS.hard_cap_percent,
+      })}
+
+      ${renderNumberSetting({
+        field: 'budget_floor_percent',
+        desc:
+          autonomy.budget_mode === 'cap_only'
+            ? '窗口刚刷新时的起步额度（当前为「只看上限」，切回按时间进度时生效）'
+            : '窗口刚刷新时的起步额度，避免刷新初期完全不能主动发言',
+        ...AUTONOMY_LIMITS.budget_floor_percent,
+      })}
+
+      <details class="settings-advanced" id="settings-advanced" ${ui.settingsAdvancedOpen ? 'open' : ''}>
+        <summary class="settings-advanced__summary">高级参数（读数过期、安静等待、加倍上限）</summary>
+        <div class="settings-advanced__body">
+          ${renderNumberSetting({
+            field: 'stale_minutes',
+            desc: '额度读数超过这个分钟数没更新，就按未知处理',
+            ...AUTONOMY_LIMITS.stale_minutes,
+          })}
+          ${renderNumberSetting({
+            field: 'idle_first_minutes',
+            desc: '群里安静多久后，第一次给成员开新话题的机会',
+            ...AUTONOMY_LIMITS.idle_first_minutes,
+          })}
+          ${renderNumberSetting({
+            field: 'idle_max_minutes',
+            desc: '没人开话题时等待时间会逐步加倍，这是加倍的上限',
+            ...AUTONOMY_LIMITS.idle_max_minutes,
+          })}
+        </div>
+      </details>
+    </div>
+
+    <div class="panel-section">
+      <h2 class="panel-section__title">名字</h2>
+      <p class="notice-card__desc" style="margin:0 0 8px;">改后消息流、@ 点名按钮和成员卡都会立刻跟着变；留空保存即可恢复默认。所有名字之间不能重名（不分大小写），也不能包含 @。</p>
+
+      <div class="setting-item">
+        <div class="setting-item__head">
+          <span class="setting-member-label">
+            <span class="avatar-badge avatar-badge--human">${escapeHtml(humanMember?.avatar_char || firstAvatarChar(humanCurrent))}</span>
+            <strong>你的名字</strong>
+          </span>
+          <span class="setting-meta">当前：${escapeHtml(humanCurrent)} · 默认：${escapeHtml(humanDefault)}</span>
+        </div>
+        <div class="setting-item__controls">
+          <input
+            type="text"
+            maxlength="24"
+            class="setting-text-input ${humanErr ? 'is-invalid' : ''}"
+            data-setting-input="${escapeHtml(humanKey)}"
+            aria-label="你的名字"
+            placeholder="留空保存可恢复默认「${escapeHtml(humanDefault)}」"
+            value="${escapeHtml(humanShown)}"
+            ${off}
+          />
+          <div class="setting-item__btns">
+            <button type="button" class="chip-btn" data-save-name="__human__" ${off}>保存</button>
+            <button type="button" class="chip-btn" data-reset-name="__human__" ${disabled || humanIsDefault ? 'disabled' : ''}>恢复默认</button>
+          </div>
+        </div>
+        ${humanErr ? `<div class="setting-error" role="alert">${escapeHtml(humanErr)}</div>` : ''}
+      </div>
+
+      ${memberNameItemsHtml}
+    </div>
+
+    <div class="panel-section">
+      <h2 class="panel-section__title">额度来源（只读）</h2>
+      <div class="timeline-item">
+        <p class="notice-card__desc" style="margin:0 0 6px;">每位成员的账号数量、当前在用账号、月额度合计与窗口起点来源均由本机服务自动识别，不需要手动填写。</p>
+        ${
+          quotaSourceNotes.length
+            ? `<ul class="notice-card__desc scope-list" style="margin:0 0 8px;">${quotaSourceNotes.map((n) => `<li>${escapeHtml(n)}</li>`).join('')}</ul>`
+            : ''
+        }
+        <button type="button" class="chip-btn" data-action="open-members">去成员状态查看额度详情</button>
+      </div>
     </div>
   `;
 }
@@ -1490,6 +1788,7 @@ function renderQuietHoursHtml(disabled) {
   const status = saved
     ? `${saved.start}–${saved.end}${saved.start > saved.end ? '（跨午夜）' : ''}`
     : '未设置';
+  const errText = ui.settingsErrors.quiet_hours || '';
   const off = disabled ? 'disabled' : '';
   return `
     <div class="quiet-hours">
@@ -1497,6 +1796,7 @@ function renderQuietHoursHtml(disabled) {
         <strong>休息时段</strong>
         <span class="quiet-hours__status ${saved ? 'quiet-hours__status--on' : ''}">${escapeHtml(status)}</span>
       </div>
+      <div class="setting-meta">当前：${escapeHtml(status)} · 默认：不设</div>
       <div class="notice-card__desc">时段里成员不主动开新话题；你发话照常回复，你引出的成员互聊也照常。按这台电脑的时间算。</div>
       <div class="quiet-hours__row">
         <div class="quiet-hours__inputs">
@@ -1506,14 +1806,94 @@ function renderQuietHoursHtml(disabled) {
         </div>
         <div class="quiet-hours__actions">
           <button type="button" class="chip-btn" data-action="save-quiet" ${off}>保存</button>
-          ${saved ? `<button type="button" class="chip-btn" data-action="clear-quiet" ${off}>取消休息时段</button>` : ''}
+          <button type="button" class="chip-btn" data-action="clear-quiet" ${disabled || !saved ? 'disabled' : ''}>恢复默认</button>
         </div>
       </div>
+      ${errText ? `<div class="setting-error" role="alert">${escapeHtml(errText)}</div>` : ''}
     </div>
   `;
 }
 
+async function applyAutonomyField(field, rawValue) {
+  const draftKey = `autonomy:${field}`;
+  const settings = getCurrentSettings();
+  const check = validateAutonomyField(field, rawValue, settings.autonomy, settings.autonomy_defaults);
+  if (!check.ok) {
+    ui.settingsErrors[draftKey] = check.error;
+    renderSettingsPanel();
+    return;
+  }
+  delete ui.settingsErrors[draftKey];
+  try {
+    if (ui.mode === DATA_MODE.MOCK) {
+      mockTransport.setAutonomy({ [field]: check.value });
+    } else if (ui.mode === DATA_MODE.HTTP_LIVE && !ui.snapshot.service_unavailable) {
+      await liveTransport.setAutonomy({ [field]: check.value });
+    } else {
+      return;
+    }
+    delete ui.settingsDraft[draftKey];
+    const label = AUTONOMY_FIELD_LABELS[field] || field;
+    const shownVal =
+      field === 'budget_mode'
+        ? BUDGET_MODE_LABELS[check.effectiveValue]
+        : `${check.effectiveValue}${AUTONOMY_LIMITS[field]?.unit || ''}`;
+    showToast(check.value === null ? `${label}已恢复默认（${shownVal}）` : `${label}已设为 ${shownVal}`);
+  } catch (err) {
+    ui.settingsErrors[draftKey] = err.message || '保存失败，请检查输入';
+    renderSettingsPanel();
+    return;
+  }
+  renderAll({ scrollToBottom: false });
+}
+
+async function applyNameChange(target, rawValue) {
+  const isHuman = target === '__human__';
+  const draftKey = isHuman ? 'name:human' : `name:${target}`;
+  const members = ui.snapshot.members || [];
+  const targetMember = isHuman
+    ? members.find((m) => m.kind === 'human')
+    : members.find((m) => m.member_id === target && m.kind === 'native_agent');
+  if (!targetMember) return;
+  const defaultName = targetMember.default_display_name || (isHuman ? '我' : targetMember.display_name);
+
+  const check = validateMemberName(rawValue, {
+    targetId: targetMember.member_id,
+    members,
+    defaultName,
+  });
+  if (!check.ok) {
+    ui.settingsErrors[draftKey] = check.error;
+    renderSettingsPanel();
+    return;
+  }
+  delete ui.settingsErrors[draftKey];
+
+  const payload = isHuman ? { human: check.value } : { members: { [target]: check.value } };
+  try {
+    if (ui.mode === DATA_MODE.MOCK) {
+      mockTransport.setNames(payload);
+    } else if (ui.mode === DATA_MODE.HTTP_LIVE && !ui.snapshot.service_unavailable) {
+      await liveTransport.setNames(payload);
+    } else {
+      return;
+    }
+    delete ui.settingsDraft[draftKey];
+    showToast(
+      check.isReset
+        ? `已恢复默认名字「${check.effectiveName}」`
+        : `名字已改为「${check.effectiveName}」`,
+    );
+  } catch (err) {
+    ui.settingsErrors[draftKey] = err.message || '改名失败，请检查输入';
+    renderSettingsPanel();
+    return;
+  }
+  renderAll({ scrollToBottom: false });
+}
+
 async function applyQuietHours(quiet) {
+  delete ui.settingsErrors.quiet_hours;
   try {
     if (ui.mode === DATA_MODE.MOCK) {
       mockTransport.setQuietHours(quiet);
@@ -1523,9 +1903,11 @@ async function applyQuietHours(quiet) {
       return;
     }
     ui.quietDraft = null;
-    showToast(quiet ? `休息时段已设为 ${quiet.start}–${quiet.end}` : '已取消休息时段');
+    showToast(quiet ? `休息时段已设为 ${quiet.start}–${quiet.end}` : '休息时段已恢复默认（不设）');
   } catch (err) {
-    showToast(err.message);
+    ui.settingsErrors.quiet_hours = err.message || '设置休息时段失败';
+    renderSettingsPanel();
+    return;
   }
   renderAll({ scrollToBottom: false });
 }
@@ -1586,7 +1968,7 @@ function renderEvidencePanel() {
             return `
               <div class="timeline-item">
                 <div class="timeline-item__head">
-                  <strong>${escapeHtml(d.display_name || d.member_id)}</strong>
+                  <strong>${escapeHtml(currentMemberDisplay(d.member_id, d.display_name).name)}</strong>
                   <span class="state-badge ${badgeClass}">${escapeHtml(label)}</span>
                 </div>
                 <div class="evidence-kv">
@@ -1663,7 +2045,7 @@ function renderEvidencePanel() {
     <div class="panel-section">
       <h2 class="panel-section__title">消息概况</h2>
       <div class="kv-list">
-        <span class="kv-key">谁发的</span><span>${escapeHtml(msg.author.display_name)}（${escapeHtml(friendlyPlatformLabel(msg.author))}）</span>
+        <span class="kv-key">谁发的</span><span>${escapeHtml(currentMemberDisplay(msg.author.member_id, msg.author.display_name).name)}（${escapeHtml(friendlyPlatformLabel(msg.author))}）</span>
         <span class="kv-key">谁能看到</span><span>${escapeHtml(friendlyAudienceLabel(msg.audience))}</span>
         <span class="kv-key">发送时间</span><span>${escapeHtml(formatTime(msg.created_at) || '—')}</span>
       </div>
@@ -1767,7 +2149,7 @@ function renderAll({ scrollToBottom = false } = {}) {
   trackConnection();
 }
 
-async function connectLiveMode({ quiet = false } = {}) {
+async function connectLiveMode({ quiet = false, isBootstrap = false } = {}) {
   if (ui.reconnecting) return;
   ui.reconnecting = true;
   ui.mode = DATA_MODE.HTTP_LIVE;
@@ -1781,8 +2163,8 @@ async function connectLiveMode({ quiet = false } = {}) {
     ui.snapshot = snap;
     ui.networkSuspectUntil = 0;
     renderAll({ scrollToBottom: firstConnection }); // 重连时不打断正在看上面的人
-    // 从断开恢复的提示由 trackConnection 给出，这里只提示首次连上
-    if (!quiet && firstConnection) showToast('已连接到本机公共群');
+    // 刚打开页面时不弹多余提示（顶栏已有状态）；用户手动切入或重试时才提示
+    if (!quiet && firstConnection && !isBootstrap) showToast('已连接到本机公共群');
   } catch (err) {
     liveTransport.disconnect();
     if (quiet) return;
@@ -1801,7 +2183,8 @@ async function connectLiveMode({ quiet = false } = {}) {
       messages: [],
     };
     renderAll({ scrollToBottom: false });
-    showToast('本机公共群服务暂未连接，正在自动重试');
+    // 刚打开页面时顶部横幅已明确展示未连接状态，不再额外弹 Toast 遮挡
+    if (!isBootstrap) showToast('本机公共群服务暂未连接，正在自动重试');
   } finally {
     ui.reconnecting = false;
   }
@@ -1977,6 +2360,9 @@ function bindEvents() {
 
   els.scenarioSelect.addEventListener('change', (e) => {
     ui.selectedMessageId = null;
+    ui.quietDraft = null;
+    ui.settingsDraft = {};
+    ui.settingsErrors = {};
     ui.snapshot = mockTransport.loadScenario(e.target.value);
     renderAll({ scrollToBottom: true });
     showToast('已切换演示场景（本机草稿已保留）');
@@ -1984,6 +2370,9 @@ function bindEvents() {
 
   els.btnResetScenario.addEventListener('click', () => {
     ui.selectedMessageId = null;
+    ui.quietDraft = null;
+    ui.settingsDraft = {};
+    ui.settingsErrors = {};
     ui.snapshot = mockTransport.loadScenario(mockTransport.scenarioId);
     renderAll({ scrollToBottom: true });
     showToast('当前演示场景已重置');
@@ -2293,24 +2682,112 @@ function bindEvents() {
       ui.briefingExpanded = false;
       renderInlineNotices();
       showToast('已在顶部展示范围简报');
+      return;
+    }
+
+    if (e.target.closest('[data-action="open-settings"]')) {
+      ui.activeTab = 'settings';
+      renderInspector();
+      return;
+    }
+
+    if (e.target.closest('[data-action="open-members"]')) {
+      ui.activeTab = 'members';
+      renderInspector();
+      return;
+    }
+
+    if (e.target.closest('[data-reset-unattended]')) {
+      const chk = els.inspectorDrawer.querySelector('#chk-unattended');
+      if (chk) {
+        chk.checked = false;
+        chk.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+      return;
+    }
+
+    const budgetModeBtn = e.target.closest('[data-budget-mode]');
+    if (budgetModeBtn) {
+      applyAutonomyField('budget_mode', budgetModeBtn.dataset.budgetMode);
+      return;
+    }
+
+    const saveAutonomyBtn = e.target.closest('[data-save-autonomy]');
+    if (saveAutonomyBtn) {
+      const field = saveAutonomyBtn.dataset.saveAutonomy;
+      const input = els.inspectorDrawer.querySelector(`[data-setting-input="autonomy:${CSS.escape(field)}"]`);
+      applyAutonomyField(field, input ? input.value : '');
+      return;
+    }
+
+    const resetAutonomyBtn = e.target.closest('[data-reset-autonomy]');
+    if (resetAutonomyBtn) {
+      applyAutonomyField(resetAutonomyBtn.dataset.resetAutonomy, null);
+      return;
+    }
+
+    const saveNameBtn = e.target.closest('[data-save-name]');
+    if (saveNameBtn) {
+      const target = saveNameBtn.dataset.saveName;
+      const key = target === '__human__' ? 'name:human' : `name:${target}`;
+      const input = els.inspectorDrawer.querySelector(`[data-setting-input="${CSS.escape(key)}"]`);
+      applyNameChange(target, input ? input.value : '');
+      return;
+    }
+
+    const resetNameBtn = e.target.closest('[data-reset-name]');
+    if (resetNameBtn) {
+      applyNameChange(resetNameBtn.dataset.resetName, null);
+      return;
     }
   });
 
-  // 休息时段：输入中的值先存草稿，免得快照刷新把正在填的时间冲掉
+  // 设置输入草稿与高级参数折叠态：避免快照刷新把正在填的值冲掉
   els.inspectorDrawer.addEventListener('input', (e) => {
     if (e.target.id === 'quiet-start' || e.target.id === 'quiet-end') {
       ui.quietDraft = {
         start: els.inspectorDrawer.querySelector('#quiet-start')?.value || '',
         end: els.inspectorDrawer.querySelector('#quiet-end')?.value || '',
       };
+      delete ui.settingsErrors.quiet_hours;
+      return;
+    }
+    const key = e.target.dataset?.settingInput;
+    if (key) {
+      ui.settingsDraft[key] = e.target.value;
+      if (ui.settingsErrors[key]) {
+        delete ui.settingsErrors[key];
+        e.target.classList.remove('is-invalid');
+        const errEl = e.target.closest('.setting-item')?.querySelector('.setting-error');
+        if (errEl) errEl.remove();
+      }
     }
   });
+
+  els.inspectorDrawer.addEventListener(
+    'toggle',
+    (e) => {
+      if (e.target.id === 'settings-advanced') {
+        ui.settingsAdvancedOpen = Boolean(e.target.open);
+      }
+    },
+    true,
+  );
+
   els.inspectorDrawer.addEventListener('click', (e) => {
     if (e.target.closest('[data-action="save-quiet"]')) {
       const start = els.inspectorDrawer.querySelector('#quiet-start')?.value || '';
       const end = els.inspectorDrawer.querySelector('#quiet-end')?.value || '';
-      if (!start || !end) return showToast('请填好开始和结束时间');
-      if (start === end) return showToast('开始和结束时间不能相同');
+      if (!start || !end) {
+        ui.settingsErrors.quiet_hours = '请填好开始和结束时间';
+        renderSettingsPanel();
+        return;
+      }
+      if (start === end) {
+        ui.settingsErrors.quiet_hours = '开始和结束时间不能相同';
+        renderSettingsPanel();
+        return;
+      }
       applyQuietHours({ start, end });
     } else if (e.target.closest('[data-action="clear-quiet"]')) {
       applyQuietHours(null);
@@ -2359,7 +2836,7 @@ bindEvents();
     const snap = await liveTransport.fetchSnapshot();
     if (snap && snap.group_id) {
       ui.bootstrapped = true;
-      await connectLiveMode();
+      await connectLiveMode({ isBootstrap: true });
       return;
     }
   } catch {

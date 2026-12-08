@@ -12,6 +12,13 @@
 
 import { AVAILABILITY, DATA_MODE, OUTCOME_KIND, STREAM_STATUS } from './types.js';
 import { SCENARIOS } from './mock-scenarios.js';
+import {
+  firstAvatarChar,
+  friendlySettingsError,
+  normalizeSettings,
+  validateAutonomyPatch,
+  validateMemberName,
+} from './settings.js';
 
 let seqCounter = 600;
 function nextId(prefix) {
@@ -136,6 +143,9 @@ export function normalizeV02Snapshot(raw) {
       ...m,
       kind,
       display_name: m.display_name || m.member_id,
+      default_display_name:
+        m.default_display_name ||
+        (!raw.settings?.names?.members?.[m.member_id] ? m.display_name || m.member_id : undefined),
       role_label: m.role_label || (kind === 'human' ? '本机用户' : '原生成员'),
       avatar_key: m.avatar_key || (kind === 'human' ? 'human' : platformAvatarKey(platform)),
       avatar_char: m.avatar_char || (m.display_name || m.member_id || '?').slice(0, 1),
@@ -173,6 +183,7 @@ export function normalizeV02Snapshot(raw) {
       raw.controls?.unattended_proactive_enabled ?? raw.unattended_proactive_enabled ?? false,
     ),
     quiet_hours: raw.controls?.quiet_hours ?? raw.quiet_hours ?? null,
+    settings: normalizeSettings(raw.settings, members),
     authority_version: raw.authority_version ?? 1,
     cursor: raw.cursor || null,
     stream_status: STREAM_STATUS.OFF,
@@ -251,6 +262,11 @@ export function applyV02ChangeFrame(currentSnap, frame) {
         : attrs.controls && Object.hasOwn(attrs.controls, 'quiet_hours')
           ? attrs.controls.quiet_hours
           : currentSnap.quiet_hours ?? null,
+      settings: Object.hasOwn(attrs, 'settings')
+        ? normalizeSettings(attrs.settings, baseMembers)
+        : Object.hasOwn(frame, 'settings')
+          ? normalizeSettings(frame.settings, baseMembers)
+          : currentSnap.settings || normalizeSettings(null, baseMembers),
       authority_version: attrs.authority_version ?? currentSnap.authority_version,
       cursor: frame.cursor || currentSnap.cursor,
       messages: nextMessages,
@@ -468,6 +484,9 @@ export class PublicGroupHttpTransport {
     );
     if (this.snapshot) {
       this.snapshot.unattended_proactive_enabled = actual;
+      if (data?.settings) {
+        this.snapshot.settings = normalizeSettings(data.settings, this.snapshot.members);
+      }
       this.emit();
     }
     return actual;
@@ -481,14 +500,123 @@ export class PublicGroupHttpTransport {
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
       body: JSON.stringify({ quiet_hours: quiet }),
     });
-    if (!res.ok) throw new Error(`设置休息时段失败（HTTP ${res.status}）`);
-    const data = await res.json();
+    let data = null;
+    try {
+      data = await res.json();
+    } catch {
+      data = null;
+    }
+    if (!res.ok) {
+      const err = new Error(friendlySettingsError(data, res.status));
+      err.code = data?.error || 'http_error';
+      err.field = data?.field || 'quiet_hours';
+      err.status = res.status;
+      throw err;
+    }
     const actual = data?.quiet_hours ?? null;
     if (this.snapshot) {
       this.snapshot.quiet_hours = actual;
+      if (data?.settings) {
+        this.snapshot.settings = normalizeSettings(data.settings, this.snapshot.members);
+      }
       this.emit();
     }
     return actual;
+  }
+
+  /** 自主发言参数：传部分字段；字段值为 null 表示恢复默认 */
+  async setAutonomy(partial) {
+    const res = await fetch(`${this.baseUrl}/controls`, {
+      method: 'PATCH',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ autonomy: partial }),
+    });
+    let data = null;
+    try {
+      data = await res.json();
+    } catch {
+      data = null;
+    }
+    if (!res.ok) {
+      const err = new Error(friendlySettingsError(data, res.status));
+      err.code = data?.error || 'invalid_autonomy';
+      err.field = data?.field || null;
+      err.status = res.status;
+      throw err;
+    }
+    if (this.snapshot) {
+      if (data?.settings) {
+        this.snapshot.settings = normalizeSettings(data.settings, this.snapshot.members);
+      }
+      if (typeof data?.authority_version === 'number') {
+        this.snapshot.authority_version = data.authority_version;
+      }
+      this.emit();
+    }
+    return this.snapshot?.settings || normalizeSettings(data?.settings);
+  }
+
+  /** 改名：{ human?: string|null, members?: { [member_id]: string|null } } */
+  async setNames({ human, members } = {}) {
+    const payload = {};
+    if (human !== undefined) payload.human = human;
+    if (members !== undefined) payload.members = members;
+    const res = await fetch(`${this.baseUrl}/controls`, {
+      method: 'PATCH',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ names: payload }),
+    });
+    let data = null;
+    try {
+      data = await res.json();
+    } catch {
+      data = null;
+    }
+    if (!res.ok) {
+      const err = new Error(friendlySettingsError(data, res.status));
+      err.code = data?.error || 'invalid_name';
+      err.field = data?.field || data?.member_id || null;
+      err.status = res.status;
+      throw err;
+    }
+    if (this.snapshot) {
+      if (Array.isArray(data?.members)) {
+        this.snapshot.members = normalizeV02Snapshot({
+          ...this.snapshot,
+          members: data.members,
+          settings: data.settings || this.snapshot.settings,
+          messages: [],
+        }).members;
+      } else if (data?.settings) {
+        const nextSettings = normalizeSettings(data.settings, this.snapshot.members);
+        for (const m of this.snapshot.members) {
+          if (m.kind === 'human' && nextSettings.names.human) {
+            m.display_name = nextSettings.names.human;
+            m.avatar_char = firstAvatarChar(m.display_name);
+          } else if (m.kind === 'native_agent') {
+            const override = nextSettings.names.members[m.member_id];
+            if (override) {
+              m.display_name = override;
+              m.avatar_char = firstAvatarChar(override);
+            } else if (m.default_display_name) {
+              m.display_name = m.default_display_name;
+              m.avatar_char = firstAvatarChar(m.default_display_name);
+            }
+          }
+        }
+      }
+      if (data?.settings) {
+        this.snapshot.settings = normalizeSettings(data.settings, this.snapshot.members);
+      }
+      if (typeof data?.authority_version === 'number') {
+        this.snapshot.authority_version = data.authority_version;
+      }
+      this.emit();
+      this.pullChanges().catch(() => {});
+    }
+    return this.snapshot?.settings || normalizeSettings(data?.settings);
   }
 
   async _handleFrame(frame, { fromPoll = false } = {}) {
@@ -571,7 +699,17 @@ export class MockHubTransport {
     this.timers = [];
     this.scenarioId = SCENARIOS[0].id;
     this.viewerId = 'mem_jia';
-    this.state = SCENARIOS[0].build();
+    this.state = this._initScenarioState(SCENARIOS[0].build());
+  }
+
+  _initScenarioState(built) {
+    for (const m of built.members || []) {
+      if (!m.default_display_name) {
+        m.default_display_name = m.display_name;
+      }
+    }
+    built.settings = normalizeSettings(built.settings, built.members);
+    return built;
   }
 
   subscribe(fn) {
@@ -609,7 +747,7 @@ export class MockHubTransport {
     const found = SCENARIOS.find((s) => s.id === scenarioId) || SCENARIOS[0];
     this.scenarioId = found.id;
     this.viewerId = 'mem_jia';
-    this.state = found.build();
+    this.state = this._initScenarioState(found.build());
     this.emit();
     return this.getSnapshot();
   }
@@ -639,6 +777,111 @@ export class MockHubTransport {
     this.state.quiet_hours = quiet ? { start: quiet.start, end: quiet.end } : null;
     this.state.authority_version += 1;
     this.emit();
+  }
+
+  setAutonomy(partial) {
+    const current = this.state.settings || normalizeSettings(null, this.state.members);
+    const check = validateAutonomyPatch(partial, current.autonomy, current.autonomy_defaults);
+    if (!check.ok) {
+      const err = new Error(check.error);
+      err.code = check.code;
+      err.field = check.field;
+      throw err;
+    }
+    const changed = Object.keys(check.next).some((k) => check.next[k] !== current.autonomy[k]);
+    this.state.settings = {
+      ...current,
+      autonomy: check.next,
+    };
+    if (changed) {
+      this.state.authority_version += 1;
+      this.emit();
+    }
+    return structuredClone(this.state.settings);
+  }
+
+  setNames({ human, members } = {}) {
+    const current = this.state.settings || normalizeSettings(null, this.state.members);
+    const workingMembers = structuredClone(this.state.members);
+    const nextNames = {
+      human: current.names.human,
+      members: { ...current.names.members },
+    };
+    let changed = false;
+
+    if (human !== undefined) {
+      const humanMember = workingMembers.find((m) => m.kind === 'human');
+      const defaultHuman = humanMember?.default_display_name || '我';
+      const check = validateMemberName(human, {
+        targetId: humanMember?.member_id || 'mem_jia',
+        members: workingMembers,
+        defaultName: defaultHuman,
+      });
+      if (!check.ok) {
+        const err = new Error(check.error);
+        err.code = check.code;
+        err.field = 'human';
+        throw err;
+      }
+      if (humanMember && humanMember.display_name !== check.effectiveName) {
+        humanMember.display_name = check.effectiveName;
+        humanMember.avatar_char = firstAvatarChar(check.effectiveName);
+        changed = true;
+      }
+      if (nextNames.human !== check.effectiveName) {
+        nextNames.human = check.effectiveName;
+        changed = true;
+      }
+    }
+
+    if (members && typeof members === 'object') {
+      for (const [memberId, rawName] of Object.entries(members)) {
+        const target = workingMembers.find((m) => m.member_id === memberId && m.kind === 'native_agent');
+        if (!target) {
+          const err = new Error('找不到要改名的成员');
+          err.code = 'invalid_name';
+          err.field = memberId;
+          throw err;
+        }
+        const defaultName = target.default_display_name || target.display_name;
+        const check = validateMemberName(rawName, {
+          targetId: memberId,
+          members: workingMembers,
+          defaultName,
+        });
+        if (!check.ok) {
+          const err = new Error(check.error);
+          err.code = check.code;
+          err.field = memberId;
+          throw err;
+        }
+        if (target.display_name !== check.effectiveName) {
+          target.display_name = check.effectiveName;
+          target.avatar_char = firstAvatarChar(check.effectiveName);
+          changed = true;
+        }
+        if (check.value === null || check.effectiveName === defaultName) {
+          if (Object.hasOwn(nextNames.members, memberId)) {
+            delete nextNames.members[memberId];
+            changed = true;
+          }
+        } else if (nextNames.members[memberId] !== check.value) {
+          nextNames.members[memberId] = check.value;
+          changed = true;
+        }
+      }
+    }
+
+    if (changed) {
+      this.state.members = workingMembers;
+      this.state.settings = {
+        ...current,
+        names: nextNames,
+      };
+      this.state.authority_version += 1;
+      this.emit();
+    }
+    return structuredClone(this.state.settings);
   }
 
   /** 演示断网与恢复：只改推送状态，用于体验离线排队，不代表真实连接 */
@@ -723,16 +966,20 @@ export class MockHubTransport {
       };
     });
 
+    const humanMember = this.state.members.find((m) => m.kind === 'human');
+    const humanDisplayName = humanMember?.display_name || '我';
+    const humanAvatarChar = humanMember?.avatar_char || firstAvatarChar(humanDisplayName);
+
     const msg = {
       message_id: messageId,
       client_request_id: reqId,
       created_at: now,
       author: {
-        member_id: 'mem_jia',
-        display_name: '甲',
+        member_id: humanMember?.member_id || 'mem_jia',
+        display_name: humanDisplayName,
         kind: 'human',
         avatar_key: 'human',
-        avatar_char: '甲',
+        avatar_char: humanAvatarChar,
         platform_label: '本机人类入口',
       },
       audience: {
@@ -819,7 +1066,7 @@ export class MockHubTransport {
           },
           reply_to: {
             message_id: humanMsg.message_id,
-            author_name: '甲',
+            author_name: humanMsg.author?.display_name || '我',
             excerpt: humanMsg.body.slice(0, 48),
           },
           natural_followup_of_message_id: null,

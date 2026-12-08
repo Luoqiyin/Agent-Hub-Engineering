@@ -21,6 +21,7 @@ import {
 } from './types.js';
 import { LocalDraftStore, generateClientRequestId } from './draft-store.js';
 import { OUTBOX_STATE, Outbox, flushOutbox } from './outbox.js';
+import { extractMentionedIds } from './mentions.js';
 import { SCENARIOS } from './mock-scenarios.js';
 import {
   Ah01ReadOnlyTransport,
@@ -195,6 +196,11 @@ function cleanQuotaReasonForHuman(raw) {
 function cleanPauseReasonForHuman(autonomyReason, cleanedQuotaReason, isUnknown) {
   const raw = String(autonomyReason || '').trim();
   if (!raw) return '';
+  // 额度已用完或服务商不让用时，成员自己也回复不了：不能再说「照常回复」（N14-V03）
+  const usedUp = Number(/额度已用 (\d+)%/.exec(raw)?.[1]) >= 100;
+  if (usedUp || raw.startsWith('服务商当前不允许')) {
+    return `已暂停主动发言（${raw}）。你发话时它可能也回复不了，要等额度恢复`;
+  }
   if (isUnknown && raw.startsWith('读不到真实额度')) {
     return '未读到额度，暂停主动发言（你发话时照常回复）';
   }
@@ -231,18 +237,40 @@ function friendlyQuota(member) {
         level,
       };
     });
-  const isUnknown = windows.length === 0;
-  const observedAt = q.observed_at
-    ? `读于 ${new Date(q.observed_at).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}`
-    : '';
+  // 读数超过 15 分钟按未知处理（与服务端判定同一口径）：旧数不当现在的余量显示（N14 §2、N16-V23）
+  const ageMs = q.observed_at ? Date.now() - Date.parse(q.observed_at) : NaN;
+  const stale = windows.length > 0 && Number.isFinite(ageMs) && ageMs > QUOTA_STALE_AFTER_MS;
+  const isUnknown = windows.length === 0 || stale;
+  const observedAt = q.observed_at ? `读于 ${formatObservedAt(q.observed_at)}` : '';
   const cleanedReason = cleanQuotaReasonForHuman(q.reason);
-  const reason = isUnknown
-    ? (cleanedReason || '暂未读到真实额度')
-    : cleanedReason;
+  const reason = stale
+    ? `最近一次读数在 ${formatAge(ageMs)}前，已超过 15 分钟，按未知处理${cleanedReason ? `（${cleanedReason}）` : ''}`
+    : isUnknown
+      ? (cleanedReason || '暂未读到真实额度')
+      : cleanedReason;
   const pauseText = q.autonomy_allowed === false && q.autonomy_reason
     ? cleanPauseReasonForHuman(q.autonomy_reason, cleanedReason, isUnknown)
     : '';
-  return { isUnknown, observedAt, windows, reason, pauseText };
+  return { isUnknown, observedAt, windows: stale ? [] : windows, reason, pauseText };
+}
+
+const QUOTA_STALE_AFTER_MS = 15 * 60_000;
+
+function formatObservedAt(iso) {
+  const at = new Date(iso);
+  const time = at.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
+  // 不是今天读的要带上日期，免得把昨天的数看成今天的
+  return at.toDateString() === new Date().toDateString()
+    ? time
+    : `${at.getMonth() + 1} 月 ${at.getDate()} 日 ${time}`;
+}
+
+function formatAge(ms) {
+  const minutes = Math.round(ms / 60_000);
+  if (minutes < 60) return `${minutes} 分钟`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 48) return `${hours} 小时`;
+  return `${Math.round(hours / 24)} 天`;
 }
 
 function renderMemberQuotaHtml(member) {
@@ -339,14 +367,7 @@ function getNativeAgents() {
 }
 
 function extractMentionedIdsFromText(text, nativeAgents) {
-  const source = String(text || '');
-  const matched = [];
-  for (const agent of nativeAgents) {
-    if (agent.display_name && source.includes(`@${agent.display_name}`)) {
-      matched.push(agent.member_id);
-    }
-  }
-  return matched;
+  return extractMentionedIds(text, nativeAgents);
 }
 
 function insertMentionIntoInput(displayName) {
@@ -509,8 +530,8 @@ async function flushQueue() {
   if (!outbox || ui.flushing || outbox.size === 0) return;
   if (isOffline() || ui.mode === DATA_MODE.AH01_REAL_READONLY) return;
   if (Date.now() < ui.flushNotBefore) return;
-  if (outbox.list()[0].state === OUTBOX_STATE.FAILED) {
-    ui.queueStop = 'failed';
+  // 只剩被拒绝、等用户处理的条目时不再发；其余合格的不被它们挡住
+  if (outbox.list().every((item) => item.state === OUTBOX_STATE.FAILED)) {
     renderOutbox();
     return;
   }
@@ -544,8 +565,10 @@ async function flushQueue() {
     // 请求没出去：先按断线处理几秒，到时再试，避免连续重试
     ui.networkSuspectUntil = Date.now() + RECONNECT_INTERVAL_MS;
     setTimeout(() => renderAll({ scrollToBottom: false }), RECONNECT_INTERVAL_MS + 50);
-  } else if (result.stopped === 'failed') {
-    showToast('有 1 条排队消息没有发出，后面的先停在原处，请在输入框上方处理');
+  } else if (result.stopped === null && result.failed > 0) {
+    showToast(delivered > 0
+      ? `已发出 ${delivered} 条；${result.failed} 条没有发出，留在输入框上方等你处理`
+      : `${result.failed} 条排队消息没有发出，留在输入框上方等你处理`);
   } else if (result.stopped === 'no_live_member') {
     // 服务说没有可用成员：隔一会儿再试，不连续请求
     ui.flushNotBefore = Date.now() + RECONNECT_INTERVAL_MS;
@@ -584,18 +607,25 @@ function renderOutbox() {
   }
   const offline = isOffline();
   const agents = getNativeAgents();
-  const failed = items[0].state === OUTBOX_STATE.FAILED;
+  const failedCount = items.filter((item) => item.state === OUTBOX_STATE.FAILED).length;
+  const failed = failedCount > 0;
+  const waiting = items.length - failedCount;
   let badge;
   let headDesc;
   if (ui.flushing && ui.flushProgress) {
     const currentIdx = Math.min(ui.flushProgress.done + 1, ui.flushProgress.total);
     badge = `恢复发送 · ${currentIdx}/${ui.flushProgress.total}`;
     headDesc = '已重新连接，正在按顺序发出';
-  } else if (failed) {
+  } else if (failed && waiting === 0) {
     badge = '发送受阻';
-    headDesc = items.length > 1
-      ? `第 1 条未发出，后面 ${items.length - 1} 条已暂停等待`
+    headDesc = failedCount > 1
+      ? `${failedCount} 条未发出，请逐条重试、移回修改或删除`
       : '这条未发出，请重试、移回修改或删除';
+  } else if (failed) {
+    // 被拒绝的条目不挡其余消息（N17-V20）
+    const when = offline ? '恢复连接后' : ui.queueStop === 'no_live_member' ? '有成员恢复后' : '';
+    badge = `待发队列 · ${waiting} 条`;
+    headDesc = `${failedCount} 条未发出需要你处理；其余 ${waiting} 条${when}照常发出`;
   } else if (offline) {
     badge = `待发队列 · ${items.length} 条`;
     headDesc = '恢复连接后按序自动发出';
@@ -618,9 +648,11 @@ function renderOutbox() {
     <ol class="outbox__list">
       ${items.map((item, index) => {
         // 点名一般已写在正文里（@名字），只补正文里没有的
+        const inBody = extractMentionedIds(item.body, agents);
         const mentions = item.mentionedIds
+          .filter((id) => !inBody.includes(id))
           .map((id) => agents.find((agent) => agent.member_id === id)?.display_name)
-          .filter((name) => name && !item.body.includes(`@${name}`))
+          .filter(Boolean)
           .map((name) => `@${name}`)
           .join(' ');
         // 若排队项带引用，仅从当前有权快照匹配原作者，绝不泄露无权内容

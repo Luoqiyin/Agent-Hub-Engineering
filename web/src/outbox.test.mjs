@@ -53,7 +53,7 @@ test('reconnect first drops what the server already accepted, then sends the res
     },
   });
   assert.deepEqual(sentIds, ['req-2', 'req-3']);
-  assert.deepEqual(result, { sent: 2, confirmed: 1, stopped: null });
+  assert.deepEqual(result, { sent: 2, confirmed: 1, failed: 0, stopped: null });
   assert.equal(outbox.size, 0);
   assert.equal(storage.map.size, 0);
 });
@@ -68,7 +68,7 @@ test('losing the connection mid-flush keeps the unsent ones queued for the next 
       return { ok: true };
     },
   });
-  assert.deepEqual(result, { sent: 1, confirmed: 0, stopped: 'offline' });
+  assert.deepEqual(result, { sent: 1, confirmed: 0, failed: 0, stopped: 'offline' });
   assert.deepEqual(outbox.list().map((item) => [item.id, item.state]), [['req-2', 'queued'], ['req-3', 'queued']]);
 });
 
@@ -79,29 +79,30 @@ test('no available member keeps the whole queue waiting instead of marking it fa
   assert.deepEqual(outbox.list().map((item) => item.state), ['queued', 'queued']);
 });
 
-test('a rejected message stops the queue there so later ones do not jump ahead, and can be retried', async () => {
+test('a rejected message stays where it is for the user, and the other eligible ones still go out in order (N17-V20)', async () => {
   const outbox = queued(memoryStorage(), 3);
   const sentIds = [];
   const result = await flushOutbox(outbox, {
     send: async (item) => {
       sentIds.push(item.id);
-      return item.id === 'req-1' ? { ok: true } : { ok: false, code: 'invalid_message', error: '点名了不在群里的成员' };
+      return item.id === 'req-2' ? { ok: false, code: 'invalid_message', error: '点名了不在群里的成员' } : { ok: true };
     },
   });
-  assert.deepEqual(result, { sent: 1, confirmed: 0, stopped: 'failed' });
-  assert.deepEqual(sentIds, ['req-1', 'req-2']);
-  assert.deepEqual(outbox.list().map((item) => [item.id, item.state]), [['req-2', 'failed'], ['req-3', 'queued']]);
+  assert.deepEqual(result, { sent: 2, confirmed: 0, failed: 1, stopped: null });
+  assert.deepEqual(sentIds, ['req-1', 'req-2', 'req-3']);
+  assert.deepEqual(outbox.list().map((item) => [item.id, item.state]), [['req-2', 'failed']]);
   assert.equal(outbox.list()[0].error, '点名了不在群里的成员');
 
-  // 失败那条还在时再次恢复，也不会越过它
-  const blocked = await flushOutbox(outbox, { send: async () => assert.fail('不应越过失败的那条') });
-  assert.equal(blocked.stopped, 'failed');
-
-  // 用户删掉失败那条后，后面的照常发出
-  outbox.remove('req-2');
-  const after = await flushOutbox(outbox, { send: async () => ({ ok: true }) });
-  assert.deepEqual(after, { sent: 1, confirmed: 0, stopped: null });
-  assert.equal(outbox.size, 0);
+  // 失败那条还在时再次恢复：不会自动重发它，新排的消息照常发出
+  outbox.add({ id: 'req-4', body: '第 4 条' });
+  const again = await flushOutbox(outbox, {
+    send: async (item) => {
+      assert.notEqual(item.id, 'req-2', '被拒绝的那条要等用户处理，不自动重发');
+      return { ok: true };
+    },
+  });
+  assert.deepEqual(again, { sent: 1, confirmed: 0, failed: 1, stopped: null });
+  assert.deepEqual(outbox.list().map((item) => item.id), ['req-2']);
 });
 
 test('retry puts a rejected message back in the queue', async () => {

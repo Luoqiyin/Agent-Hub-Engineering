@@ -4,7 +4,7 @@
 
 ```powershell
 node --disable-warning=ExperimentalWarning group/serve.mjs <隔离样本名> <端口> web
-node --disable-warning=ExperimentalWarning --test group/host.test.mjs group/claude-member.test.mjs group/autonomy.test.mjs group/quota.test.mjs ah01/store.test.mjs ah01/env-config.test.mjs hub.test.mjs web/src/transport.test.mjs web/src/outbox.test.mjs
+node --disable-warning=ExperimentalWarning --test group/host.test.mjs group/claude-member.test.mjs group/autonomy.test.mjs group/quota.test.mjs ah01/store.test.mjs ah01/env-config.test.mjs hub.test.mjs web/src/transport.test.mjs web/src/outbox.test.mjs web/src/mentions.test.mjs
 ```
 
 通过启动命令给出的本机地址进入页面，选择「v0.2 同源接驳」。原生成员在本次主机的真实探测前显示为未知，命令和接口详见 [公共群取证说明](README.md)。浏览器的证据面接受实际中枢投影。

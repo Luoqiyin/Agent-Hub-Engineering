@@ -106,7 +106,8 @@ export class Outbox {
  *   抛出异常表示网络不通（结果未知）。
  * @param {Iterable<string>} [options.acceptedIds] 最新快照里已受理消息的 client_request_id
  * @param {(item, index, total) => void} [options.onProgress]
- * @returns {Promise<{sent: number, confirmed: number, stopped: null | 'offline' | 'no_live_member' | 'failed'}>}
+ * @returns {Promise<{sent: number, confirmed: number, failed: number, stopped: null | 'offline' | 'no_live_member'}>}
+ *   failed 是结束时仍留在队里、等用户处理的未发出条数。
  */
 export async function flushOutbox(outbox, { send, acceptedIds = [], onProgress = () => {} }) {
   const accepted = new Set(acceptedIds);
@@ -120,10 +121,11 @@ export async function flushOutbox(outbox, { send, acceptedIds = [], onProgress =
   }
 
   let sent = 0;
-  const total = outbox.size;
-  for (const item of outbox.list()) {
-    // 有一条被拒绝时停在那里，等用户处理，后面的不越过它
-    if (item.state === OUTBOX_STATE.FAILED) return { sent, confirmed, stopped: 'failed' };
+  const failedCount = () => outbox.list().filter((item) => item.state === OUTBOX_STATE.FAILED).length;
+  const pending = outbox.list().filter((item) => item.state !== OUTBOX_STATE.FAILED);
+  const total = pending.length;
+  for (const item of pending) {
+    // 被拒绝的那条留在原处等用户处理；其余合格的消息照常按顺序发出，不被它挡住（N17-V20）
     outbox.update(item.id, { state: OUTBOX_STATE.SENDING, error: null });
     onProgress(item, sent, total);
     let result;
@@ -131,7 +133,7 @@ export async function flushOutbox(outbox, { send, acceptedIds = [], onProgress =
       result = await send(item);
     } catch {
       outbox.update(item.id, { state: OUTBOX_STATE.QUEUED });
-      return { sent, confirmed, stopped: 'offline' };
+      return { sent, confirmed, failed: failedCount(), stopped: 'offline' };
     }
     if (result?.ok) {
       outbox.remove(item.id);
@@ -141,10 +143,9 @@ export async function flushOutbox(outbox, { send, acceptedIds = [], onProgress =
     if (result?.code === 'no_live_member') {
       // 没有可用成员不是这条消息的错：保持排队，等有成员时再发
       outbox.update(item.id, { state: OUTBOX_STATE.QUEUED });
-      return { sent, confirmed, stopped: 'no_live_member' };
+      return { sent, confirmed, failed: failedCount(), stopped: 'no_live_member' };
     }
     outbox.update(item.id, { state: OUTBOX_STATE.FAILED, error: result?.error || '服务未受理这条消息' });
-    return { sent, confirmed, stopped: 'failed' };
   }
-  return { sent, confirmed, stopped: null };
+  return { sent, confirmed, failed: failedCount(), stopped: null };
 }

@@ -34,6 +34,54 @@ export function paceBudgetPercent(window, nowMs = Date.now()) {
   return Math.max(autonomyBudgetFloorPercent, Math.round(passed * 1000) / 10)
 }
 
+// 月额度按账号数算（甲 2026-12-08 定）：同一家服务商有几个账号，月额度就按几倍安排。
+// ★ 只放大「月窗口」的预算；5 小时与每周窗口不变。
+// ★ 90% 硬上限照旧按当前账号的真实读数判，不除以账号数。
+export const maxQuotaAccounts = 4
+
+/**
+ * 账号数只接受 1–4 的整数；其它一律 null（由调用方决定报错还是按 1 处理）。
+ * ★ 收紧到 typeof number：不能让 true / '2' 这类被 Number() 强转成 1、2 混过去。
+ */
+export function quotaAccountCount(value) {
+  if (typeof value !== 'number' || !Number.isInteger(value)) return null
+  return value >= 1 && value <= maxQuotaAccounts ? value : null
+}
+
+/** 状态里登记的账号数，缺省 1；非法值也按 1（写入时已被拦，这里只是防御）。 */
+export function accountsOf(state, memberId) {
+  return quotaAccountCount(state?.quota_accounts?.[memberId]) ?? 1
+}
+
+/**
+ * 某窗口实际生效的预算：月窗口按账号数放大，其余窗口就是 paceBudgetPercent。
+ * @returns {number | null} 0–100，保留一位小数
+ */
+export function budgetPercentFor(window, accounts = 1, nowMs = Date.now()) {
+  const base = paceBudgetPercent(window, nowMs)
+  if (base === null) return null
+  if (window?.key !== 'monthly') return base
+  const n = quotaAccountCount(accounts) ?? 1
+  return Math.min(100, Math.round(base * n * 10) / 10)
+}
+
+/**
+ * quota_accounts 入参校验：成员必须存在，值为 1–4 的整数；其余一律 400 invalid_quota_accounts。
+ * @returns {Record<string, number>} 原样返回（含 1），由 controls 决定「1 = 删除这一项」
+ */
+export function parseQuotaAccounts(value, members) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new GroupError(400, 'invalid_quota_accounts')
+  const known = new Set((members ?? []).map(member => member.member_id))
+  const out = {}
+  for (const [memberId, raw] of Object.entries(value)) {
+    if (!known.has(memberId)) throw new GroupError(400, 'invalid_quota_accounts')
+    const count = quotaAccountCount(raw)
+    if (count === null) throw new GroupError(400, 'invalid_quota_accounts')
+    out[memberId] = count
+  }
+  return out
+}
+
 const clock = /^([01][0-9]|2[0-3]):([0-5][0-9])$/
 
 /**
@@ -244,11 +292,13 @@ export function openGroup({ directory, adapter, dataMode, roster, quota = null, 
     if (!quota) return { ok: false, reason: '额度读取未接入，暂不自主发言' }
     let reading = null
     try { reading = await quota.readQuota(member.platform) } catch { reading = null }
-    const verdict = judge(reading)
+    const memberId = member.member_id
+    const accounts = accountsOf(data.read(), memberId)
+    const verdict = judge(reading, accounts)
     const nowMs = Date.now()
     readings.set(member.member_id, { source: reading?.source ?? null, observed_at: reading?.observed_at ?? null,
       status: reading?.status ?? 'unknown', reason: reading?.reason ?? null,
-      windows: (reading?.windows ?? []).map(window => ({ ...window, budget_percent: paceBudgetPercent(window, nowMs) })),
+      windows: (reading?.windows ?? []).map(window => ({ ...window, budget_percent: budgetPercentFor(window, accounts, nowMs) })),
       autonomy_allowed: verdict.ok, autonomy_reason: verdict.ok ? null : verdict.reason })
     return verdict
   }
@@ -261,14 +311,14 @@ export function openGroup({ directory, adapter, dataMode, roster, quota = null, 
     Promise.all(data.read().members.map(autonomyVerdict)).catch(() => {})
   }
 
-  function judge(reading) {
+  function judge(reading, accounts = 1) {
     if (!reading || reading.status === 'unknown') return { ok: false, reason: '读不到真实额度' + (reading?.reason ? '：' + reading.reason : '') }
     if (reading.status !== 'allowed') return { ok: false, reason: '服务商当前不允许继续使用' }
     const high = (reading.windows ?? []).find(window => Number(window.used_percent) >= autonomyQuotaLimit)
     const label = { five_hour: '5 小时', weekly: '每周', monthly: '每月' }[high?.key] ?? high?.key
     if (high) return { ok: false, reason: `${label}额度已用 ${Math.round(high.used_percent)}%` }
     for (const window of reading.windows ?? []) {
-      const budget = paceBudgetPercent(window)
+      const budget = budgetPercentFor(window, accounts)
       if (budget === null || !(Number(window.used_percent) > budget)) continue
       const name = { five_hour: '5 小时', weekly: '每周', monthly: '每月' }[window.key] ?? window.key
       return { ok: false, reason: `${name}额度已用 ${Math.round(window.used_percent)}%，超过按时间算的预算 ${Math.round(budget)}%` }
@@ -474,14 +524,19 @@ export function openGroup({ directory, adapter, dataMode, roster, quota = null, 
       }
       return { ok: true, ...result }
     },
-    /** controls(true/false) 或 controls({ unattended_proactive_enabled?, quiet_hours? })；quiet_hours 为 null 即取消休息时段 */
+    /**
+     * controls(true/false) 或 controls({ unattended_proactive_enabled?, quiet_hours?, quota_accounts? })。
+     * quiet_hours 为 null 即取消休息时段；quota_accounts 逐成员合并，值为 1 表示删掉这一项。
+     */
     controls(input) {
       const body = typeof input === 'boolean' ? { unattended_proactive_enabled: input } : input
       if (!body || typeof body !== 'object') throw new GroupError(400, 'invalid_control')
       const enabled = body.unattended_proactive_enabled
       const hasEnabled = enabled !== undefined, hasQuiet = Object.hasOwn(body, 'quiet_hours')
-      if ((!hasEnabled && !hasQuiet) || (hasEnabled && typeof enabled !== 'boolean')) throw new GroupError(400, 'invalid_control')
+      const hasAccounts = Object.hasOwn(body, 'quota_accounts')
+      if ((!hasEnabled && !hasQuiet && !hasAccounts) || (hasEnabled && typeof enabled !== 'boolean')) throw new GroupError(400, 'invalid_control')
       const quiet = hasQuiet ? parseQuietHours(body.quiet_hours) : undefined
+      const patchAccounts = hasAccounts ? parseQuotaAccounts(body.quota_accounts, data.read().members) : undefined
       const changed = data.edit(state => {
         if (hasEnabled && state.enabled !== enabled) {
           state.enabled = enabled
@@ -491,7 +546,20 @@ export function openGroup({ directory, adapter, dataMode, roster, quota = null, 
           state.quiet_hours = quiet
           state.revision++
         }
-        return { unattended_proactive_enabled: state.enabled, quiet_hours: state.quiet_hours ?? null, authority_version: state.revision }
+        if (patchAccounts) {
+          // 逐成员合并：给谁设就改谁，值 1 视作删掉这一项
+          const next = { ...(state.quota_accounts ?? {}) }
+          for (const [memberId, count] of Object.entries(patchAccounts)) {
+            if (count === 1) delete next[memberId]
+            else next[memberId] = count
+          }
+          if (JSON.stringify(next) !== JSON.stringify(state.quota_accounts ?? {})) {
+            state.quota_accounts = next
+            state.revision++
+          }
+        }
+        return { unattended_proactive_enabled: state.enabled, quiet_hours: state.quiet_hours ?? null,
+          quota_accounts: state.quota_accounts ?? {}, authority_version: state.revision }
       })
       if (!hasEnabled) return changed
       if (enabled) {

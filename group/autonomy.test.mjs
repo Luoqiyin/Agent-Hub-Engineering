@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { openGroup, paceBudgetPercent, parseQuietHours, quietRemainingMs } from './group.mjs'
+import { budgetPercentFor, openGroup, paceBudgetPercent, parseQuotaAccounts, parseQuietHours, quietRemainingMs } from './group.mjs'
 import { rosterFor } from './state.mjs'
 
 // 零模型：注入适配器与注入额度，不启动任何原生成员。
@@ -263,4 +263,106 @@ test('member cards carry the latest real quota reading, or say it is unknown', a
   assert.match(dsh.quota.autonomy_reason, /每月额度已用 95%/)
   assert.equal(claude.quota.status, 'unknown')
   assert.equal(JSON.stringify(group.snapshot()).includes('Bearer'), false)
+})
+
+// ── 月额度按账号数算（甲 2026-12-08 定：深白两个 opencode 账号，月用量按两倍算）──
+
+const monthlyAhead = () => ({
+  status: 'allowed', observed_at: fresh(),
+  // 月窗口已过约 26–27%，已用 50%：n=1 超预算，n=2 在预算内
+  windows: [{ key: 'monthly', used_percent: 50, resets_at: new Date(Date.now() + 22 * 24 * 60 * 60_000).toISOString() }],
+})
+
+test('budgetPercentFor：只有月窗口按账号数放大，且不超过 100%', () => {
+  const now = Date.parse('2026-12-08T12:00:00Z')
+  const resetsAt = '2026-12-22T00:00:00Z'
+  const base = paceBudgetPercent({ key: 'monthly', resets_at: resetsAt }, now)
+  assert.ok(base !== null && base > 0 && base < 100, '前提：月预算算得出来')
+  assert.equal(budgetPercentFor({ key: 'monthly', resets_at: resetsAt }, 1, now), base, 'n=1 就是基准')
+  assert.equal(budgetPercentFor({ key: 'monthly', resets_at: resetsAt }, 2, now), Math.min(100, Math.round(base * 2 * 10) / 10))
+  assert.equal(budgetPercentFor({ key: 'monthly', resets_at: resetsAt }, 4, now), Math.min(100, Math.round(base * 4 * 10) / 10))
+  // 放满也不会超过 100
+  assert.ok(budgetPercentFor({ key: 'monthly', resets_at: resetsAt }, 4, now) <= 100)
+  // 5 小时与每周窗口不受账号数影响
+  const hourly = { key: 'five_hour', resets_at: new Date(now + 2.5 * 60 * 60_000).toISOString() }
+  assert.equal(budgetPercentFor(hourly, 4, now), budgetPercentFor(hourly, 1, now))
+  // 算不出来仍是 null，不因为乘了账号数就变成数字
+  assert.equal(budgetPercentFor({ key: 'monthly' }, 2, now), null)
+})
+
+test('月用量 50%、时间进度约 26%：n=1 判超预算暂停，n=2 放行（甲 2026-12-08）', async t => {
+  // n=1：暂停
+  const one = await setup(t, { quota: { readQuota: async () => monthlyAhead() }, script: (_m, _p, _q, i) => `回复 ${i + 1}` })
+  one.say('大家好')
+  await until(() => one.turns.length >= 2)
+  await wait(80)
+  assert.equal(one.turns.length, 2, '人类消息照常两人各回一次')
+  const paused = one.messages().flatMap(m => m.guard_events ?? [])
+  assert.ok(paused.some(e => e.kind === 'resource_paused' && /每月额度已用 50%，超过按时间算的预算/.test(e.reason)), '暂停理由写明月预算')
+
+  // n=2：同一份读数改为放行，成员之间继续接话
+  const two = await setup(t, { quota: { readQuota: async () => monthlyAhead() }, script: (_m, _p, _q, i) => i < 4 ? `回复 ${i + 1}` : null })
+  two.group.controls({ quota_accounts: { mem_shenbai: 2, mem_claude: 2 } })
+  two.say('大家好')
+  await until(() => two.turns.length >= 3)
+  assert.ok(two.turns.length >= 3, 'n=2 时成员之间继续接话，不被月预算挡')
+})
+
+test('账号数放大后仍受 90% 硬上限约束：月 91% 即使 n=2 也暂停', async t => {
+  const hot = { status: 'allowed', observed_at: fresh(),
+    windows: [{ key: 'monthly', used_percent: 91, resets_at: new Date(Date.now() + 22 * 24 * 60 * 60_000).toISOString() }] }
+  const group = await setup(t, { quota: { readQuota: async () => hot }, script: (_m, _p, _q, i) => `回复 ${i + 1}` })
+  group.group.controls({ quota_accounts: { mem_shenbai: 2, mem_claude: 2 } })
+  group.say('大家好')
+  await until(() => group.turns.length >= 2)
+  await wait(80)
+  const guards = group.messages().flatMap(m => m.guard_events ?? [])
+  const paused = guards.find(e => e.kind === 'resource_paused' && /每月额度已用 91%/.test(e.reason))
+  assert.ok(paused, '要被拦下')
+  // ★ 关键：必须是被 90% 硬上限拦住，不能是预算那条 —— 否则「硬上限不除以账号数」这条判据是恒真的
+  assert.doesNotMatch(paused.reason, /超过按时间算的预算/,
+    '91% 应命中硬上限；若出现"超过按时间算的预算"说明硬上限根本没生效，是预算在挡')
+})
+
+test('quota_accounts 非法值一律 400 invalid_quota_accounts', async t => {
+  const { group } = await setup(t, { script: () => '回复' })
+  for (const bad of [0, 5, 1.5, '2', null, true, [], ['mem_shenbai'], 'x']) {
+    assert.throws(() => group.controls({ quota_accounts: { mem_shenbai: bad } }), /invalid_quota_accounts/, `值 ${JSON.stringify(bad)} 应被拒`)
+  }
+  assert.throws(() => group.controls({ quota_accounts: { mem_不存在: 2 } }), /invalid_quota_accounts/, '不存在的成员应被拒')
+  assert.throws(() => group.controls({ quota_accounts: 'nope' }), /invalid_quota_accounts/, '整体不是对象应被拒')
+  // 合法值不抛
+  group.controls({ quota_accounts: { mem_shenbai: 4 } })
+})
+
+test('设成 1 就从快照里消失，且合并时不覆盖其他成员', async t => {
+  const { group } = await setup(t, { script: () => '回复' })
+  assert.deepEqual(group.snapshot().quota_accounts, {}, '缺省是空对象')
+  const v1 = group.snapshot().authority_version
+
+  group.controls({ quota_accounts: { mem_shenbai: 2 } })
+  assert.deepEqual(group.snapshot().quota_accounts, { mem_shenbai: 2 })
+  assert.ok(group.snapshot().authority_version > v1, '有变化时 revision 加一')
+
+  const v2 = group.snapshot().authority_version
+  group.controls({ quota_accounts: { mem_claude: 3 } })
+  assert.deepEqual(group.snapshot().quota_accounts, { mem_shenbai: 2, mem_claude: 3 }, '逐成员合并')
+  assert.ok(group.snapshot().authority_version > v2)
+
+  group.controls({ quota_accounts: { mem_shenbai: 1 } })
+  assert.deepEqual(group.snapshot().quota_accounts, { mem_claude: 3 }, '设 1 等于删掉这一项')
+
+  // 值没变就不加 revision
+  const v3 = group.snapshot().authority_version
+  group.controls({ quota_accounts: { mem_claude: 3 } })
+  assert.equal(group.snapshot().authority_version, v3, '没有变化不动 revision')
+})
+
+test('parseQuotaAccounts 单独校验：只收 1–4 的整数与已知成员', () => {
+  const members = [{ member_id: 'mem_shenbai' }, { member_id: 'mem_claude' }]
+  assert.deepEqual(parseQuotaAccounts({ mem_shenbai: 2 }, members), { mem_shenbai: 2 })
+  assert.deepEqual(parseQuotaAccounts({ mem_shenbai: 1 }, members), { mem_shenbai: 1 }, '1 也原样返回，由调用方决定删')
+  assert.throws(() => parseQuotaAccounts({ mem_shenbai: 0 }, members), /invalid_quota_accounts/)
+  assert.throws(() => parseQuotaAccounts({ mem_shenbai: 5 }, members), /invalid_quota_accounts/)
+  assert.throws(() => parseQuotaAccounts({ mem_ghost: 2 }, members), /invalid_quota_accounts/)
 })

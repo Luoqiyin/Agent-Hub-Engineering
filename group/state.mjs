@@ -40,6 +40,7 @@ export const now = () => new Date().toISOString()
 function initial(roster = nativeMembers) {
   return {
     revision: 1, enabled: false, launches: 0,
+    quota_accounts: {},   // 月额度按账号数算：{ member_id: 2..4 }，缺省视为 1
     members: roster.map(member => ({ ...member, kind: 'native_agent',
       binding_revision: 0, session_ref: null, availability: 'unknown', checked_at: null, reason: '本次主机尚未完成原生往返' })),
     messages: [],
@@ -129,6 +130,7 @@ export function snapshot(state, dataMode) {
     available_native_count: available, required_native_for_v1: 2,
     readiness_level: available === 2 ? 'ready_multi' : available === 1 ? 'degraded_single' : 'degraded_zero',
     unattended_proactive_enabled: state.enabled, quiet_hours: state.quiet_hours ?? null,
+    quota_accounts: state.quota_accounts ?? {},
     authority_version: state.revision, members: [human, ...members],
     messages: state.messages.filter(message => visibleMessage(state, message.id)).map(message => viewMessage(state, message)),
   }

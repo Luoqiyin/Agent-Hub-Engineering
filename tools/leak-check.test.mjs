@@ -1,7 +1,14 @@
 // node --test 回归。样例一律是合成字符串。
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { scanText, loadPrivatePatterns, compareToBaseline, GENERIC_RULES } from './leak-check.mjs';
+
+const HERE = dirname(fileURLToPath(import.meta.url));
 
 const synth = {
   winPath: 'D' + ':' + '\\Users\\example-user\\proj\\a.txt',
@@ -92,5 +99,37 @@ test('规则表本身完整：每条都有 id 与正则', () => {
   for (const r of GENERIC_RULES) {
     assert.equal(typeof r.id, 'string');
     assert.ok(r.re instanceof RegExp);
+  }
+});
+
+test('中文文件名：--staged 与 --all 都能读到内容（core.quotepath 回归）', () => {
+  // 修复前：git 把中文路径输出成带引号的八进制，读文件失败后**静默跳过**
+  // ⇒ 中文文件里的命中检不出来，推送闸门形同虚设。这里用「能检出」来证明读到了。
+  const dir = mkdtempSync(join(tmpdir(), 'leak-cn-'));
+  try {
+    const gitD = (args) => execFileSync('git', ['-c', 'core.quotepath=false', ...args], { cwd: dir, encoding: 'utf8' });
+    gitD(['init', '-q']);
+    gitD(['config', 'user.email', 'someone' + '@' + 'example.com']);
+    gitD(['config', 'user.name', 'test']);
+    // 同时覆盖：纯中文名、中文+空格、中文子目录
+    const email = 'someone' + '@' + 'example.com';
+    writeFileSync(join(dir, '方案-中文名.md'), `干净一行\n${email}\n`, 'utf8');
+    writeFileSync(join(dir, '带 空格 的名字.md'), `干净一行\n${email}\n`, 'utf8');
+    gitD(['add', '-A']);
+
+    for (const flag of ['--staged', '--all']) {
+      let code = 0; let out = '';
+      try {
+        out = execFileSync(process.execPath, [join(HERE, 'leak-check.mjs'), flag],
+          { cwd: dir, encoding: 'utf8' });
+      } catch (e) {
+        code = e.status;
+        out = String(e.stdout || '') + String(e.stderr || '');
+      }
+      assert.equal(code, 1, `${flag}：应检出中文文件名里的命中（被静默跳过就会返回 0）`);
+      assert.ok(!/does not exist/i.test(out), `${flag}：不应出现 does not exist\n${out}`);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });

@@ -19,7 +19,11 @@ import { dirname, join, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const REPO = execFileSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8' }).trim();
+// Windows 上 git 默认把非 ASCII 路径转成带引号的八进制转义（core.quotepath=true），
+// 拿这种字符串去读文件会报「does not exist」。所有 git 调用统一关掉 quotepath，
+// 名字列表另外加 -z 用 NUL 分隔，彻底避开引号转义。
+export const GIT_QUOTEPATH_OFF = ['-c', 'core.quotepath=false'];
+const REPO = execFileSync('git', [...GIT_QUOTEPATH_OFF, 'rev-parse', '--show-toplevel'], { encoding: 'utf8' }).trim();
 const BASELINE_PATH = join(HERE, 'leak-baseline.json');
 const PRIVATE_PATTERNS = join(REPO, '.local', 'leak-patterns.txt');
 
@@ -74,7 +78,12 @@ export function scanText(text, { privatePatterns = [] } = {}) {
 }
 
 function git(args, opts = {}) {
-  return execFileSync('git', args, { cwd: REPO, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, ...opts });
+  return execFileSync('git', [...GIT_QUOTEPATH_OFF, ...args], { cwd: REPO, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, ...opts });
+}
+
+/** 名字列表统一走 -z：NUL 分隔，任何引号转义都不会出现。 */
+function gitNames(args) {
+  return git([...args, '-z']).split('\u0000').filter(Boolean);
 }
 
 const BINARY_EXT = /\.(png|jpe?g|gif|webp|ico|pdf|zip|gz|tgz|woff2?|ttf|otf|mp[34]|wav|sqlite|db|exe|dll|node|wasm|zst)$/i;
@@ -89,14 +98,14 @@ function shouldSkip(file) {
 export function collect(mode) {
   const out = [];
   if (mode.kind === 'staged') {
-    for (const file of git(['diff', '--cached', '--name-only', '--diff-filter=ACMR']).split('\n').filter(Boolean)) {
+    for (const file of gitNames(['diff', '--cached', '--name-only', '--diff-filter=ACMR'])) {
       if (shouldSkip(file)) continue;
       try {
-        out.push({ file, text: execFileSync('git', ['show', `:${file}`], { cwd: REPO, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }) });
+        out.push({ file, text: git(['show', `:${file}`]) });
       } catch { /* 删除或不可读 */ }
     }
   } else if (mode.kind === 'range') {
-    for (const file of git(['diff', '--name-only', '--diff-filter=ACMR', mode.range]).split('\n').filter(Boolean)) {
+    for (const file of gitNames(['diff', '--name-only', '--diff-filter=ACMR', mode.range])) {
       if (shouldSkip(file)) continue;
       try {
         out.push({ file, text: git(['show', `HEAD:${file}`]) });
@@ -106,7 +115,7 @@ export function collect(mode) {
       out.push({ file: `commit-message:${sha.slice(0, 7)}`, text: git(['log', '-1', '--format=%B', sha]) });
     }
   } else {
-    for (const file of git(['ls-files']).split('\n').filter(Boolean)) {
+    for (const file of gitNames(['ls-files'])) {
       if (shouldSkip(file)) continue;
       const abs = join(REPO, file);
       if (!existsSync(abs) || !statSync(abs).isFile()) continue;

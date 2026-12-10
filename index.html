@@ -71,28 +71,32 @@
   .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--amber); animation: pulse 2.4s ease-out infinite; }
   @keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(255, 190, 85, .55); } 70%, 100% { box-shadow: 0 0 0 8px rgba(255, 190, 85, 0); } }
 
-  /* ---------- 分屏：每段滚动时舞台钉住，--p 是本段滚动进度 0→1 ---------- */
-  .beat { position: relative; --p: 0; }
-  .stage { min-height: 100svh; display: flex; align-items: center; padding: 72px 0; }
-  html.js .beat { height: var(--len, 240svh); }
-  html.js .stage { position: sticky; top: 0; height: 100svh; padding: 56px 0 0; overflow: hidden; }
+  /* ---------- 整页翻页：每页一屏，--t 是本页动画进度 0→1（到页自动播放） ---------- */
+  .beat { position: relative; --t: 1; }
+  .stage { min-height: 100svh; display: flex; align-items: center; padding: 80px 0 48px; }
+  html.deck, html.deck body { height: 100%; overflow: hidden; overscroll-behavior: none; }
+  html.deck #deck { position: fixed; left: 0; right: 0; top: 0; transition: transform .95s var(--ease); will-change: transform; }
+  html.deck #deck.jump { transition: none; }
+  html.deck .beat { height: var(--vh, 100vh); }
+  html.deck .stage { height: 100%; min-height: 0; padding: 64px 0 24px; overflow: hidden; }
 
-  /* 元素按 --at 依次出场；--k 控制出场快慢 */
-  html.js .rv {
-    --in: clamp(0, (var(--p) - var(--at, 0)) * var(--k, 7), 1);
-    --out: clamp(0, (var(--end, 1.2) - var(--p)) * 8, 1);
-    opacity: min(var(--in), var(--out));
-    transform: translateY(calc((1 - var(--in)) * 36px)) scale(calc(.96 + var(--in) * .04));
-    will-change: opacity, transform;
+  /* 元素按 --at 依次出场；--t 倒回去就依次退场 */
+  html.deck .rv {
+    --in: clamp(0, (var(--t) - var(--at, 0)) * var(--k, 6), 1);
+    opacity: var(--in);
+    transform: translateY(calc((1 - var(--in)) * 32px)) scale(calc(.96 + var(--in) * .04));
   }
 
+  /* 右侧页码 */
+  .dots { display: none; }
+  html.deck .dots { display: flex; position: fixed; right: 18px; top: 50%; transform: translateY(-50%); z-index: 40; flex-direction: column; gap: 10px; }
+  .dots button { width: 8px; height: 8px; padding: 0; border: 0; border-radius: 50%; background: rgba(255, 255, 255, .22); cursor: pointer; transition: background .3s, transform .3s; }
+  .dots button[aria-current="true"] { background: var(--amber); transform: scale(1.35); }
+
   /* 首屏 */
-  .hero { --len: 200svh; }
   .hero .stage { justify-content: center; text-align: center; }
   .hero-inner { width: min(860px, 100% - 40px); margin: 0 auto; }
-  html.js .hero-inner { transform: translateY(calc(var(--p) * -80px)); opacity: clamp(0, (1 - var(--p)) * 1.8, 1); }
   .mark { width: 156px; height: 156px; margin: 0 auto 28px; filter: drop-shadow(0 22px 48px rgba(6, 12, 30, .6)); }
-  html.js .mark { transform: scale(calc(1 + var(--p) * .6)); }
   .mark svg { width: 100%; height: 100%; display: block; overflow: visible; }
   .leaf { transform-box: fill-box; transform-origin: 0% 50%; animation: open 1.2s var(--ease) .3s both; }
   .glow { animation: glow 1.6s ease-out .4s both; }
@@ -105,7 +109,7 @@
   .hero .actions { margin-top: 22px; animation: rise 1s var(--ease) .7s both; }
   @keyframes rise { from { opacity: 0; transform: translateY(24px); } to { opacity: 1; transform: none; } }
   .scroll-hint { position: absolute; left: 50%; bottom: 26px; transform: translateX(-50%); color: var(--faint); font-size: 12px; letter-spacing: .3em; animation: hint 2.4s ease-in-out 1.6s infinite both; }
-  html.js .scroll-hint { opacity: calc(1 - var(--p) * 6); }
+  html:not(.deck) .scroll-hint { display: none; }
   @keyframes hint { 0%, 100% { translate: 0 0; } 50% { translate: 0 6px; } }
 
   /* 章节 */
@@ -142,16 +146,17 @@
   .ask { color: #1B1206; background: linear-gradient(135deg, var(--amber), var(--orange)); font-weight: 600; }
   .track { height: 6px; border-radius: 6px; background: rgba(255, 255, 255, .08); overflow: hidden; margin: 4px 0 6px; }
   .fill { height: 100%; width: 100%; border-radius: 6px; background: linear-gradient(90deg, var(--cyan), #7DD3FC); transform-origin: left; transform: scaleX(var(--f, .6)); }
-  html.js .fill.scrub { transform: scaleX(calc(.12 + clamp(0, (var(--p) - .25) * 1.6, 1) * .78)); }
+  html.deck .fill.scrub { transform: scaleX(calc(.12 + clamp(0, (var(--t) - .3) * 1.6, 1) * .76)); }
 
   /* 3 额度 */
   .meter-label { display: flex; justify-content: space-between; font-size: 13px; color: var(--muted); margin-top: 18px; }
   .meter-label:first-of-type { margin-top: 0; }
-  .meter { position: relative; height: 14px; border-radius: 10px; background: rgba(255, 255, 255, .07); margin-top: 8px; }
+  .meter { position: relative; height: 14px; border-radius: 10px; background: rgba(255, 255, 255, .07); margin: 10px 0 30px; }
   .meter .fill { background: linear-gradient(90deg, var(--green), var(--amber)); }
-  html.js .meter .fill.scrub { transform: scaleX(calc(.18 + clamp(0, (var(--p) - .15) * 1.4, 1) * .34)); }
+  html.deck .meter .fill.scrub { transform: scaleX(calc(.1 + clamp(0, (var(--t) - .2) * 1.5, 1) * .38)); }
   .meter .mark-line { position: absolute; top: -6px; bottom: -6px; left: 58%; width: 2px; background: var(--ink); border-radius: 2px; }
-  .meter .mark-line::after { content: "预算"; position: absolute; top: -20px; left: 50%; transform: translateX(-50%); font-size: 11px; color: var(--ink); white-space: nowrap; }
+  .meter .mark-line::after { content: "预算"; position: absolute; top: calc(100% + 6px); left: 50%; transform: translateX(-50%); font-size: 11.5px; color: var(--ink); white-space: nowrap; }
+  .meter .cap::after { content: "90% 暂停"; position: absolute; top: calc(100% + 8px); right: -4px; font-size: 11.5px; color: #FCA5A5; white-space: nowrap; }
   .meter .cap { position: absolute; top: -4px; bottom: -4px; left: 90%; width: 2px; background: #F87171; opacity: .8; }
   .rest { display: flex; align-items: center; gap: 12px; margin-top: 22px; padding: 14px 16px; border-radius: 14px; background: rgba(255, 255, 255, .04); border: 1px solid rgba(255, 255, 255, .06); font-size: 14px; color: var(--soft); }
   .rest svg { width: 22px; height: 22px; flex: none; color: var(--amber); }
@@ -204,7 +209,9 @@
   @media (max-width: 860px) {
     .chapter .stage .wrap { grid-template-columns: 1fr; gap: 26px; }
     .chapter.flip .copy { order: 0; }
-    html.js .chapter .stage { align-items: flex-start; padding-top: 84px; }
+    html.deck .chapter .stage { align-items: flex-start; padding-top: 76px; }
+    html.deck .dots { right: 8px; gap: 8px; }
+    .dots button { width: 6px; height: 6px; }
     .copy h2 { font-size: clamp(32px, 8.6vw, 44px); }
     .copy p { margin-top: 12px; font-size: 15.5px; }
     .panel { padding: 16px; border-radius: 18px; }
@@ -213,19 +220,24 @@
     .brand span { display: none; }
     .mark { width: 120px; height: 120px; }
   }
-  @media (max-width: 860px) and (max-height: 760px) {
-    .copy p { display: none; }
+  @media (max-width: 860px) and (max-height: 720px) {
+    .copy h2 { font-size: 30px; }
+    .copy p { font-size: 14px; line-height: 1.6; }
+    .panel { padding: 14px; }
+    .msg { margin-top: 10px; }
+    .task-row { padding: 9px 0; }
+    .step { padding: 10px 12px; }
+    .devices { height: 200px; }
+    .chapter .stage .wrap { gap: 18px; }
   }
 
-  /* 减少动态效果：不钉住、不随滚动变化，全部直接显示 */
+  /* 减少动态效果：不接管滚动，普通长页，全部直接显示 */
   @media (prefers-reduced-motion: reduce) {
-    html.js .beat { height: auto; }
-    html.js .stage { position: relative; height: auto; min-height: 0; padding: 88px 0; overflow: visible; }
-    html.js .rv, html.js .hero-inner, html.js .mark { opacity: 1 !important; transform: none !important; }
-    html.js .fill.scrub { transform: scaleX(.6) !important; }
     .leaf, .glow, .dot, .hero h1, .en, .lede, .hero .status, .hero .actions, .scroll-hint, .sync i { animation: none !important; }
-    .scroll-hint { display: none; }
   }
+  .finale .stage { position: relative; }
+  .finale footer { position: absolute; left: 0; right: 0; bottom: 0; }
+  html:not(.deck) .finale footer { position: static; margin-top: 48px; }
 </style>
 </head>
 <body>
@@ -236,7 +248,7 @@
   </div>
 </header>
 
-<main>
+<main id="deck">
   <!-- 首屏 -->
   <section class="beat hero" aria-label="枢间">
     <div class="stage">
@@ -272,7 +284,7 @@
           <a class="btn btn-ghost" href="https://github.com/Luoqiyin/Pivoom-Docs" target="_blank" rel="noopener">看设计笔记</a>
         </div>
       </div>
-      <div class="scroll-hint" aria-hidden="true">往下看</div>
+      <div class="scroll-hint" aria-hidden="true">向下滑动</div>
     </div>
   </section>
 
@@ -328,7 +340,7 @@
       <div class="visual" aria-hidden="true">
         <div class="panel rv" style="--at:.1">
           <div class="panel-title"><span>额度</span><span>本周</span></div>
-          <div class="meter-label rv" style="--at:.18"><span>已用</span><span>按时间进度给预算 · 90% 封顶</span></div>
+          <div class="meter-label rv" style="--at:.18"><span>已用</span><span>预算跟着时间走</span></div>
           <div class="meter rv" style="--at:.18"><div class="fill scrub"></div><span class="mark-line"></span><span class="cap"></span></div>
           <div class="rest rv" style="--at:.45">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg>
@@ -415,51 +427,138 @@
   <section class="beat finale" aria-label="枢是功能，间是体验">
     <div class="stage">
       <div class="wrap">
-        <p class="motto"><span class="rv" style="--at:.04;--end:9"><b>枢</b>是功能，</span><span class="rv" style="--at:.14;--end:9"><b>间</b>是体验。</span></p>
-        <p class="sub rv" style="--at:.24;--end:9">装在你自己的电脑上，代码全部开源（Apache-2.0）。</p>
-        <div class="rv" style="--at:.3;--end:9"><div class="status"><span class="dot" aria-hidden="true"></span>正在做 · 还没放安装包</div></div>
-        <div class="actions rv" style="--at:.34;--end:9">
+        <p class="motto"><span class="rv" style="--at:.04"><b>枢</b>是功能，</span><span class="rv" style="--at:.14"><b>间</b>是体验。</span></p>
+        <p class="sub rv" style="--at:.24">装在你自己的电脑上，代码全部开源（Apache-2.0）。</p>
+        <div class="rv" style="--at:.3"><div class="status"><span class="dot" aria-hidden="true"></span>正在做 · 还没放安装包</div></div>
+        <div class="actions rv" style="--at:.34">
           <a class="btn btn-primary" href="https://github.com/Luoqiyin/Pivoom" target="_blank" rel="noopener">在 GitHub 关注进度</a>
           <a class="btn btn-ghost" href="https://github.com/Luoqiyin/Pivoom-Docs" target="_blank" rel="noopener">看设计笔记</a>
         </div>
-        <p class="note rv" style="--at:.4;--end:9">上面写的是我们想做成的样子，正一步步往里填。第一阶段已经跑通：几个 AI 在你电脑的同一个群里聊天，按你定的额度和休息时段自己活动；剩下的还在陆续做。</p>
+        <p class="note rv" style="--at:.4">上面写的是我们想做成的样子，正一步步往里填。第一阶段已经跑通：几个 AI 在你电脑的同一个群里聊天，按你定的额度和休息时段自己活动；剩下的还在陆续做。</p>
       </div>
+      <footer>
+        <div class="wrap">
+          <span>© 2026 枢间 Pivoom</span>
+          <a href="https://github.com/Luoqiyin/Pivoom/blob/main/LICENSE" target="_blank" rel="noopener">Apache-2.0</a>
+        </div>
+      </footer>
     </div>
   </section>
 </main>
+<nav class="dots" aria-label="翻页"></nav>
 
-<footer>
-  <div class="wrap">
-    <span>© 2026 枢间 Pivoom</span>
-    <a href="https://github.com/Luoqiyin/Pivoom/blob/main/LICENSE" target="_blank" rel="noopener">Apache-2.0</a>
-  </div>
-</footer>
+
 
 <script>
 (() => {
   const root = document.documentElement;
-  const reduce = matchMedia('(prefers-reduced-motion: reduce)');
-  const beats = [...document.querySelectorAll('.beat')];
-  let ticking = false;
-  function update() {
-    ticking = false;
-    if (reduce.matches) return;
-    const vh = innerHeight;
-    for (const b of beats) {
-      const r = b.getBoundingClientRect();
-      if (r.bottom < -vh || r.top > vh * 2) continue;
-      // 首屏从顶部开始算；其他段在露出一半时就开始出场，免得钉住前一片空白
-      const lead = b.classList.contains('hero') ? 0 : vh * 0.5;
-      const span = Math.max(1, r.height - vh + lead);
-      const p = Math.min(1, Math.max(0, (lead - r.top) / span));
-      b.style.setProperty('--p', p.toFixed(4));
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return; // 减少动态效果：保持普通长页
+  const deck = document.getElementById('deck');
+  const pages = [...deck.querySelectorAll('.beat')];
+  const dotsNav = document.querySelector('.dots');
+  const t = pages.map(() => 0);
+  const raf = pages.map(() => 0);
+  const PLAY = 1700, REWIND = 900, MOVE = 950;
+  let cur = 0, busyUntil = 0, vh = innerHeight;
+
+  root.classList.add('deck');
+  t[0] = 1; pages[0].style.setProperty('--t', 1);           // 首屏有自己的入场动画
+  pages.forEach((p, k) => { if (k) p.style.setProperty('--t', 0);
+    const b = document.createElement('button'); b.type = 'button'; b.setAttribute('aria-label', `第 ${k + 1} 页`);
+    b.addEventListener('click', () => go(k)); dotsNav.appendChild(b); });
+  const dots = [...dotsNav.children];
+
+  function setT(k, v) { t[k] = v; pages[k].style.setProperty('--t', v.toFixed(4)); }
+  function tween(k, to, dur, delay = 0) {
+    cancelAnimationFrame(raf[k]);
+    const from = t[k]; const span = Math.abs(to - from); if (!span) return;
+    const ms = dur * span; let start = 0;
+    const step = now => {
+      if (!start) start = now + delay;
+      const x = Math.min(1, Math.max(0, (now - start) / ms));
+      setT(k, from + (to - from) * x);
+      if (x < 1) raf[k] = requestAnimationFrame(step); else raf[k] = 0;
+    };
+    raf[k] = requestAnimationFrame(step);
+  }
+  function place(jump) {
+    deck.classList.toggle('jump', !!jump);
+    deck.style.transform = `translate3d(0, ${-cur * vh}px, 0)`;
+    dots.forEach((d, k) => d.setAttribute('aria-current', k === cur ? 'true' : 'false'));
+    if (jump) { deck.offsetHeight; deck.classList.remove('jump'); }
+  }
+  function go(k) {
+    if (k < 0 || k >= pages.length || k === cur) return;
+    const fwd = k > cur; cur = k; place(false);
+    busyUntil = performance.now() + MOVE;
+    if (k === 0) return;
+    cancelAnimationFrame(raf[k]);
+    if (fwd) { setT(k, 0); tween(k, 1, PLAY, MOVE * 0.45); }  // 到页自动播放
+    else setT(k, 1);                                         // 往回翻：显示播完的样子
+  }
+  function down() {
+    if (cur === 0 || t[cur] >= 1) return go(cur + 1);       // 本页播完：翻到下一页
+    tween(cur, 1, PLAY * 0.35);                              // 没播完：往下放（加快放完）
+    busyUntil = performance.now() + 350;
+  }
+  function up() {
+    if (cur > 0 && t[cur] > 0) { tween(cur, 0, REWIND); busyUntil = performance.now() + 450; return; }  // 本页倒放
+    go(cur - 1);                                              // 已倒放到头：回上一页
+  }
+  function act(dir) { if (performance.now() < busyUntil) return; dir > 0 ? down() : up(); }
+
+  // 滚轮：一次手势只算一次（触控板惯性会连续来很多事件，停顿 220ms 才算新手势）
+  let acc = 0, used = false, last = 0;
+  addEventListener('wheel', e => {
+    e.preventDefault();
+    const now = performance.now();
+    if (now - last > 220) { acc = 0; used = false; }
+    last = now;
+    if (now < busyUntil) used = true;
+    if (used) return;
+    acc += e.deltaY;
+    if (Math.abs(acc) > 30) { used = true; act(Math.sign(acc)); }
+  }, { passive: false });
+
+  // 触摸：手指上滑 = 往下
+  let y0 = null;
+  addEventListener('touchstart', e => { y0 = e.touches[0].clientY; }, { passive: true });
+  addEventListener('touchmove', e => { if (y0 !== null) e.preventDefault(); }, { passive: false });
+  addEventListener('touchend', e => {
+    if (y0 === null) return; const dy = y0 - e.changedTouches[0].clientY; y0 = null;
+    if (Math.abs(dy) > 36) act(Math.sign(dy));
+  }, { passive: true });
+
+  // 键盘
+  addEventListener('keydown', e => {
+    if (['ArrowDown', 'PageDown', ' '].includes(e.key)) { e.preventDefault(); act(1); }
+    else if (['ArrowUp', 'PageUp'].includes(e.key)) { e.preventDefault(); act(-1); }
+    else if (e.key === 'Home') { e.preventDefault(); go(0); }
+    else if (e.key === 'End') { e.preventDefault(); go(pages.length - 1); }
+  });
+  // Tab 到别的页里的链接时，翻到那一页
+  addEventListener('focusin', e => { const k = pages.findIndex(p => p.contains(e.target)); if (k >= 0 && k !== cur) { go(k); setT(k, 1); } });
+
+  // 每页内容放不下时整体缩小到刚好放下（窗口矮、手机小屏）
+  function fit() {
+    for (const p of pages) {
+      const stage = p.querySelector('.stage'), inner = stage.firstElementChild;
+      inner.style.transform = '';
+      const cs = getComputedStyle(stage), foot = stage.querySelector('footer');
+      const avail = stage.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom) - (foot ? foot.offsetHeight : 0);
+      const s = Math.min(1, avail / inner.offsetHeight);
+      if (s < 1) {
+        inner.style.transformOrigin = cs.alignItems === 'flex-start' ? 'center top' : 'center';
+        inner.style.transform = `scale(${Math.max(.55, s).toFixed(3)})`;
+      }
     }
   }
-  function onScroll() { if (!ticking) { ticking = true; requestAnimationFrame(update); } }
-  addEventListener('scroll', onScroll, { passive: true });
-  addEventListener('resize', onScroll);
-  reduce.addEventListener?.('change', update);
-  update();
+  function size() { vh = innerHeight; root.style.setProperty('--vh', vh + 'px'); place(true); fit(); }
+  document.fonts?.ready.then(fit);
+  addEventListener('resize', size);
+  addEventListener('orientationchange', size);
+  window.visualViewport?.addEventListener('resize', () => { if (Math.abs(innerHeight - vh) > 1) size(); });
+  size();
 })();
 </script>
 </body>

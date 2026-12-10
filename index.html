@@ -54,7 +54,7 @@
   header .wrap { display: flex; align-items: center; justify-content: space-between; height: 56px; }
   .brand { display: flex; align-items: center; gap: 10px; text-decoration: none; font-weight: 800; letter-spacing: .06em; }
   .brand img { width: 26px; height: 26px; }
-    /* 中文名、英文名在顶栏和首屏用同一套字形：中文 800 粗、英文全大写 500 字重加宽字距 */
+  /* 中文名、英文名在顶栏和首屏用同一套字形：中文 800 粗、英文全大写 500 字重加宽字距 */
   .brand span, .en { color: var(--muted); font-weight: 500; letter-spacing: .36em; text-transform: uppercase; }
   .brand span { font-size: 12.5px; margin-left: 2px; }
   .nav-link { text-decoration: none; color: var(--muted); font-size: 14px; padding: 6px 14px; border: 1px solid var(--line); border-radius: 999px; transition: color .2s, border-color .2s; }
@@ -73,15 +73,15 @@
   .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--amber); animation: pulse 2.4s ease-out infinite; }
   @keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(255, 190, 85, .55); } 70%, 100% { box-shadow: 0 0 0 8px rgba(255, 190, 85, 0); } }
 
-  /* ---------- 分屏：每页滚动时钉住，--t 是本页进度 0→1，跟着滚动走；刚翻到一页时自动滚到放完 ---------- */
+  /* ---------- 每页一屏，接管手势：页内跟手正放倒放，放完跟手拖到下一页，到页自动播放内容 ---------- */
   .beat { position: relative; --t: 1; }
   .stage { min-height: 100svh; display: flex; align-items: center; padding: 80px 0 48px; }
-  html.deck .beat { height: 200vh; height: 200svh; }
-  html.deck .hero { height: auto; }
-  html.deck .stage { position: sticky; top: 0; height: 100vh; height: 100svh; min-height: 0; padding: 64px 0 24px; overflow: hidden; }
-  html.deck .hero .stage { position: relative; }
+  html.deck, html.deck body { height: 100%; overflow: hidden; overscroll-behavior: none; touch-action: none; }
+  html.deck #deck { position: fixed; left: 0; right: 0; top: 0; will-change: transform; }
+  html.deck .beat { height: var(--vh, 100vh); }
+  html.deck .stage { height: 100%; min-height: 0; padding: 64px 0 24px; overflow: hidden; }
 
-  /* 元素按 --at 依次出场；往回滚就依次退场 */
+  /* 元素按 --at 依次出场；--t 倒回去就依次退场 */
   html.deck .rv {
     --in: clamp(0, (var(--t) - var(--at, 0)) * var(--k, 6), 1);
     opacity: var(--in);
@@ -195,6 +195,7 @@
 
   /* 收尾 */
   .finale .stage { justify-content: center; text-align: center; }
+  .finale { --len: 180svh; }
   .motto { margin: 0; font-size: clamp(40px, 7.6vw, 96px); line-height: 1.15; font-weight: 800; letter-spacing: .04em; }
   .motto span { display: inline-block; }
   .motto b { background: linear-gradient(120deg, var(--amber), var(--orange)); -webkit-background-clip: text; background-clip: text; color: transparent; }
@@ -455,67 +456,133 @@
 (() => {
   const root = document.documentElement;
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) return; // 减少动态效果：普通长页，全部直接显示
-  root.classList.add('deck');
-  const pages = [...document.querySelectorAll('.beat')];
+  const deck = document.getElementById('deck');
+  const pages = [...deck.querySelectorAll('.beat')];
   const dotsNav = document.querySelector('.dots');
-  const ENTER = 0.55;                 // 下一页顶边进入屏幕上方 55% 时，算「翻到了这一页」
-  let vh = innerHeight, lastY = scrollY, auto = null;
-  const prevTop = pages.map(() => Infinity);
+  const N = pages.length;
+  const t = pages.map((_, k) => k === 0 ? 1 : 0);   // 每页动画进度
+  let cur = 0, off = 0;                               // 位置 = cur + off，off ∈ (-1, 1) 表示正在往上/下一页拖
+  let vh = innerHeight, playRaf = 0, snapRaf = 0, playing = false, playK = -1;
+  const SCRUB = () => vh * 0.9;                        // 页内滑这么多距离 = 整页动画放一遍
+  const PLAY = 1600;                                   // 到页自动播放时长
 
+  root.classList.add('deck');
   pages.forEach((p, k) => {
+    p.style.setProperty('--t', t[k]);
     const b = document.createElement('button'); b.type = 'button'; b.setAttribute('aria-label', `第 ${k + 1} 页`);
-    b.addEventListener('click', () => glide(endOf(k), 900)); dotsNav.appendChild(b);
+    b.addEventListener('click', () => jump(k)); dotsNav.appendChild(b);
   });
   const dots = [...dotsNav.children];
 
-  // 本页进度：页面露出一半就开始，钉住的那段滚完正好放完（和原来一样跟着滚动走）
-  function progress(p) {
-    if (p.classList.contains('hero')) return 1;
-    const r = p.getBoundingClientRect(), lead = vh * 0.5;
-    return Math.min(1, Math.max(0, (lead - r.top) / Math.max(1, r.height - vh + lead)));
+  function render() {
+    deck.style.transform = `translate3d(0, ${-(cur + off) * vh}px, 0)`;
+    pages.forEach((p, k) => p.style.setProperty('--t', t[k].toFixed(4)));
+    const near = Math.round(cur + off);
+    dots.forEach((d, k) => d.setAttribute('aria-current', k === near ? 'true' : 'false'));
+    root.classList.toggle('scrolled', cur + off > 0.02);
   }
-  const endOf = k => k === 0 ? 0 : Math.round(pages[k].getBoundingClientRect().top + scrollY + pages[k].offsetHeight - vh);
 
-  // 自动播放 = 平滑滚到本页放完的位置；用户一往上滚或一碰屏幕就停下，交还手动
-  const ease = x => x < .5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
-  function glide(to, ms) {
-    stop();
-    const from = scrollY; if (Math.abs(to - from) < 2) return;
-    const a = { start: performance.now(), raf: 0 };
+  // 到页自动播放：只放内容，页面不动
+  function autoplay(k, delay = 0) {
+    cancelAnimationFrame(playRaf); playing = true; playK = k;
+    const from = t[k]; let start = 0;
     const step = now => {
-      const x = Math.min(1, (now - a.start) / ms);
-      scrollTo(0, from + (to - from) * ease(x));
-      if (x < 1) a.raf = requestAnimationFrame(step); else auto = null;
+      if (!start) start = now + delay;
+      const x = Math.min(1, Math.max(0, (now - start) / (PLAY * (1 - from) || 1)));
+      t[k] = from + (1 - from) * x; render();
+      if (x < 1 && playing) playRaf = requestAnimationFrame(step); else playing = false;
     };
-    a.raf = requestAnimationFrame(step); auto = a;
+    playRaf = requestAnimationFrame(step);
   }
-  function stop() { if (auto) { cancelAnimationFrame(auto.raf); auto = null; } }
-  addEventListener('wheel', e => { if (!auto) return; if (e.deltaY < 0) stop(); else e.preventDefault(); }, { passive: false });
-  addEventListener('touchstart', stop, { passive: true });
-  addEventListener('mousedown', stop);
-  addEventListener('keydown', e => { if (auto && !['Shift', 'Control', 'Alt', 'Meta'].includes(e.key)) stop(); });
+  function stopPlay() { if (playing) { cancelAnimationFrame(playRaf); playing = false; } }
 
-  let ticking = false;
-  function update() {
-    ticking = false;
-    const y = scrollY, down = y > lastY; lastY = y;
-    let current = 0;
-    pages.forEach((p, k) => {
-      const r = p.getBoundingClientRect();
-      if (r.top <= vh * 0.5) current = k;
-      if (r.bottom < -vh || r.top > vh * 2) { prevTop[k] = r.top; return; }
-      p.style.setProperty('--t', progress(p).toFixed(4));
-      // 往下滚、这一页刚进来：自动播完
-      if (k > 0 && down && !auto && prevTop[k] >= vh * ENTER && r.top < vh * ENTER && progress(p) < 0.98) {
-        glide(endOf(k), 1500 + Math.max(0, r.top) / vh * 600);
+  // 跟手：d > 0 是往下（手指上推 / 滚轮向下）
+  function drag(d) {
+    cancelAnimationFrame(snapRaf);
+    if (playing && playK === cur && off === 0) { if (d > 0) return; stopPlay(); }      // 自动播放时往下滑不打断；往上滑就交还手动倒放
+    while (d !== 0) {
+      if (off === 0) {
+        if (d > 0 && t[cur] < 1) {                       // 页内往下放
+          const need = (1 - t[cur]) * SCRUB(); const use = Math.min(d, need);
+          t[cur] += use / SCRUB(); d -= use; if (t[cur] > .9999) t[cur] = 1; continue;
+        }
+        if (d < 0 && cur > 0 && t[cur] > 0) {            // 页内倒放
+          const need = t[cur] * SCRUB(); const use = Math.min(-d, need);
+          t[cur] -= use / SCRUB(); d += use; if (t[cur] < .0001) t[cur] = 0; continue;
+        }
       }
-      prevTop[k] = r.top;
-    });
-    dots.forEach((d, k) => d.setAttribute('aria-current', k === current ? 'true' : 'false'));
-    root.classList.toggle('scrolled', y > 8);
+      // 放完或倒放到头：页面跟手往下一页 / 上一页移动
+      const lo = cur > 0 ? -1 : 0, hi = cur < N - 1 ? 1 : 0;
+      const before = off;
+      off = Math.min(hi, Math.max(lo, off + d / vh));
+      if (before > 0 && off < 0 || before < 0 && off > 0) { d = off * vh; off = 0; continue; }  // 拖回本页，余量交给页内
+      d = 0;
+    }
+    render();
   }
-  function onScroll() { if (!ticking) { ticking = true; requestAnimationFrame(update); } }
-  addEventListener('scroll', onScroll, { passive: true });
+
+  // 松手：拖过一点就翻过去，否则弹回
+  function release(v = 0) {
+    if (off === 0) return;
+    const go = Math.abs(off) > 0.18 || Math.sign(v) === Math.sign(off) && Math.abs(v) > 0.35;
+    const target = go ? Math.sign(off) : 0;
+    if (go && target > 0 && !(playing && playK === cur + 1)) { t[cur + 1] = 0; autoplay(cur + 1, 260); }   // 新到一页：一边滑进来一边播放
+    if (go && target < 0) t[cur - 1] = 1;                                 // 回上一页：显示播完的样子
+    animateOff(target);
+  }
+  function animateOff(target) {
+    cancelAnimationFrame(snapRaf);
+    const from = off, ms = 520 + Math.abs(target - from) * 260; let start = 0;
+    const ease = x => 1 - Math.pow(1 - x, 3);
+    const step = now => {
+      if (!start) start = now;
+      const x = Math.min(1, (now - start) / ms);
+      off = from + (target - from) * ease(x);
+      if (x >= 1) { if (target) { cur += target; } off = 0; }
+      render();
+      if (x < 1) snapRaf = requestAnimationFrame(step);
+    };
+    snapRaf = requestAnimationFrame(step);
+  }
+  function jump(k) {
+    if (k === cur) return;
+    stopPlay(); cancelAnimationFrame(snapRaf);
+    const fwd = k > cur;
+    off = cur + off - k; cur = k;                        // 换基准，保持当前位置
+    if (fwd) { t[k] = 0; autoplay(k, 260); } else t[k] = 1;
+    animateOff(0);
+  }
+
+  // 滚轮 / 触控板：跟着滚动量走，停 160ms 算松手
+  let wheelTimer = 0, wheelV = 0;
+  addEventListener('wheel', e => {
+    e.preventDefault();
+    const d = e.deltaMode === 1 ? e.deltaY * 32 : e.deltaY;
+    wheelV = d; drag(d);
+    clearTimeout(wheelTimer); wheelTimer = setTimeout(() => release(wheelV > 0 ? 1 : -1), 160);
+  }, { passive: false });
+
+  // 触摸：手指拖多少，画面动多少
+  let ty = null, tLast = 0, vel = 0;
+  addEventListener('touchstart', e => { ty = e.touches[0].clientY; tLast = performance.now(); vel = 0; cancelAnimationFrame(snapRaf); }, { passive: true });
+  addEventListener('touchmove', e => {
+    if (ty === null) return; e.preventDefault();
+    const y = e.touches[0].clientY, now = performance.now();
+    const d = (ty - y) * 1.15; vel = d / Math.max(1, now - tLast); ty = y; tLast = now;
+    drag(d);
+  }, { passive: false });
+  addEventListener('touchend', () => { if (ty === null) return; ty = null; release(performance.now() - tLast < 80 ? vel : 0); }, { passive: true });
+
+  // 键盘
+  addEventListener('keydown', e => {
+    if (e.key === 'ArrowDown') { e.preventDefault(); drag(vh * .25); release(1); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); drag(-vh * .25); release(-1); }
+    else if (['PageDown', ' '].includes(e.key)) { e.preventDefault(); jump(Math.min(N - 1, cur + 1)); }
+    else if (e.key === 'PageUp') { e.preventDefault(); jump(Math.max(0, cur - 1)); }
+    else if (e.key === 'Home') { e.preventDefault(); jump(0); }
+    else if (e.key === 'End') { e.preventDefault(); jump(N - 1); }
+  });
+  addEventListener('focusin', e => { const k = pages.findIndex(p => p.contains(e.target)); if (k >= 0 && k !== cur) { jump(k); t[k] = 1; } });
 
   // 内容放不下时整页缩小到刚好放下（窗口矮、手机小屏）
   function fit() {
@@ -531,12 +598,12 @@
       }
     }
   }
-  function size() { vh = innerHeight; fit(); onScroll(); }
+  function size() { vh = innerHeight; root.style.setProperty('--vh', vh + 'px'); render(); fit(); }
   addEventListener('resize', size);
   addEventListener('orientationchange', size);
+  window.visualViewport?.addEventListener('resize', () => { if (Math.abs(innerHeight - vh) > 1) size(); });
   document.fonts?.ready.then(fit);
-  pages.forEach((p, k) => { prevTop[k] = p.getBoundingClientRect().top; });
-  size(); update();
+  size();
 })();
 </script>
 </body>

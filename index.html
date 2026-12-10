@@ -52,9 +52,11 @@
     border-bottom: 1px solid rgba(125, 211, 252, 0.08);
   }
   header .wrap { display: flex; align-items: center; justify-content: space-between; height: 56px; }
-  .brand { display: flex; align-items: center; gap: 10px; text-decoration: none; font-weight: 600; letter-spacing: .02em; }
+  .brand { display: flex; align-items: center; gap: 10px; text-decoration: none; font-weight: 800; letter-spacing: .06em; }
   .brand img { width: 26px; height: 26px; }
-  .brand span { color: var(--muted); font-weight: 500; }
+    /* 中文名、英文名在顶栏和首屏用同一套字形：中文 800 粗、英文全大写 500 字重加宽字距 */
+  .brand span, .en { color: var(--muted); font-weight: 500; letter-spacing: .36em; text-transform: uppercase; }
+  .brand span { font-size: 12.5px; margin-left: 2px; }
   .nav-link { text-decoration: none; color: var(--muted); font-size: 14px; padding: 6px 14px; border: 1px solid var(--line); border-radius: 999px; transition: color .2s, border-color .2s; }
   .nav-link:hover { color: var(--ink); border-color: rgba(125, 211, 252, .4); }
 
@@ -103,7 +105,7 @@
   @keyframes open { from { transform: scaleX(.3); opacity: .15; } to { transform: scaleX(1); opacity: 1; } }
   @keyframes glow { from { opacity: 0; } to { opacity: 1; } }
   .hero h1 { margin: 0; font-size: clamp(56px, 10vw, 112px); line-height: 1.02; font-weight: 800; letter-spacing: .06em; animation: rise 1s var(--ease) .15s both; }
-  .en { margin: 10px 0 0; font-size: 17px; letter-spacing: .4em; color: var(--muted); text-transform: uppercase; animation: rise 1s var(--ease) .3s both; }
+  .en { margin: 10px 0 0; font-size: 17px; animation: rise 1s var(--ease) .3s both; }
   .lede { margin: 28px auto 0; max-width: 32em; font-size: clamp(18px, 2.3vw, 22px); color: var(--soft); text-wrap: balance; animation: rise 1s var(--ease) .45s both; }
   .hero .status { margin-top: 28px; animation: rise 1s var(--ease) .6s both; }
   .hero .actions { margin-top: 22px; animation: rise 1s var(--ease) .7s both; }

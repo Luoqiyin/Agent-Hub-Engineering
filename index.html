@@ -57,6 +57,11 @@
   /* 中文名、英文名在顶栏和首屏用同一套字形：中文 800 粗、英文全大写 500 字重加宽字距 */
   .brand span, .en { color: var(--muted); font-weight: 500; letter-spacing: .36em; text-transform: uppercase; }
   .brand span { font-size: 12.5px; margin-left: 2px; }
+  .nav { display: flex; align-items: center; gap: 6px; }
+  .nav-link.plain { border-color: transparent; }
+  .more { margin: 22px 0 0; font-size: 15px; color: var(--muted); }
+  .more a { color: var(--ink); text-decoration: none; border-bottom: 1px solid rgba(255, 190, 85, .5); padding-bottom: 1px; }
+  .more a:hover { color: var(--amber); }
   .nav-link { text-decoration: none; color: var(--muted); font-size: 14px; padding: 6px 14px; border: 1px solid var(--line); border-radius: 999px; transition: color .2s, border-color .2s; }
   .nav-link:hover { color: var(--ink); border-color: rgba(125, 211, 252, .4); }
 
@@ -247,7 +252,7 @@
 <header>
   <div class="wrap">
     <a class="brand" href="./" aria-label="枢间 Pivoom 首页"><img src="icon.svg" alt="" width="26" height="26">枢间 <span>Pivoom</span></a>
-    <a class="nav-link" href="https://github.com/Luoqiyin/Pivoom" target="_blank" rel="noopener">GitHub</a>
+    <nav class="nav"><a class="nav-link plain" href="intro.html">一页介绍</a><a class="nav-link" href="https://github.com/Luoqiyin/Pivoom" target="_blank" rel="noopener">GitHub</a></nav>
   </div>
 </header>
 
@@ -437,7 +442,8 @@
           <a class="btn btn-primary" href="https://github.com/Luoqiyin/Pivoom" target="_blank" rel="noopener">在 GitHub 关注进度</a>
           <a class="btn btn-ghost" href="https://github.com/Luoqiyin/Pivoom-Docs" target="_blank" rel="noopener">看设计笔记</a>
         </div>
-        <p class="note rv" style="--at:.4">上面写的是我们想做成的样子，正一步步往里填。第一阶段已经跑通：几个 AI 在你电脑的同一个群里聊天，按你定的额度和休息时段自己活动；剩下的还在陆续做。</p>
+        <p class="more rv" style="--at:.38">想细看：<a href="intro.html">一页看懂枢间</a> · <a href="architecture.html">整体结构图</a></p>
+        <p class="note rv" style="--at:.42">上面写的是我们想做成的样子，正一步步往里填。第一阶段已经跑通：几个 AI 在你电脑的同一个群里聊天，按你定的额度和休息时段自己活动；剩下的还在陆续做。</p>
       </div>
       <footer>
         <div class="wrap">

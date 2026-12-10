@@ -92,6 +92,7 @@
   html.deck .dots { display: flex; position: fixed; right: 18px; top: 50%; transform: translateY(-50%); z-index: 40; flex-direction: column; gap: 10px; }
   .dots button { width: 8px; height: 8px; padding: 0; border: 0; border-radius: 50%; background: rgba(255, 255, 255, .22); cursor: pointer; transition: background .3s, transform .3s; }
   .dots button[aria-current="true"] { background: var(--amber); transform: scale(1.35); }
+  @media (min-width: 861px) { html.deck .stage .wrap { width: min(1120px, 100% - 104px); } }
 
   /* 首屏 */
   .hero .stage { justify-content: center; text-align: center; }

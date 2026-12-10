@@ -133,3 +133,12 @@ test('中文文件名：--staged 与 --all 都能读到内容（core.quotepath �
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('email 规则只放行 AI 协作署名用的公开地址', () => {
+  const sig = 'Co-Authored-By: Claude <' + 'noreply' + '@' + 'anthropic.com>';
+  assert.deepEqual(scanText(sig), []);
+  assert.deepEqual(scanText(sig.toUpperCase()), []);
+  assert.equal(scanText(sig + ' ' + synth.email).length, 1);
+  assert.equal(scanText('x' + '@' + 'anthropic.com').length, 1);
+  assert.equal(scanText('noreply' + '@' + 'anthropic.com.evil.io').length, 1);
+});

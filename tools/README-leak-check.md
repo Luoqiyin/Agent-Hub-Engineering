@@ -28,7 +28,7 @@ node tools/leak-check.mjs --all --update-baseline     # 重定存量基线（慎
 | `posix-home-path` | macOS / Linux 的家目录路径 |
 | `loopback-port` | 本机回环地址带端口 |
 | `session-id` / `uuid` | 看起来像会话 ID 或 UUID 的字符串 |
-| `email` | 邮箱 |
+| `email` | 邮箱（只放行提交说明里 AI 协作署名用的公开地址 `noreply@anthropic.com`） |
 | `api-key-sk` / `bearer-token` | `sk-` 开头的密钥、Bearer 令牌 |
 
 私有规则（**不入库**）：`.local/leak-patterns.txt`，一行一条纯文本片段，`#` 开头是注释。

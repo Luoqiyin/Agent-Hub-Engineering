@@ -43,7 +43,9 @@ export const GENERIC_RULES = [
   { id: 'loopback-port', re: /\b(?:127\.0\.0\.1|localhost|0\.0\.0\.0):\d{2,5}\b/g },
   { id: 'session-id', re: /\bsession-[0-9a-f]{8,}\b/gi },
   { id: 'uuid', re: /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi },
-  { id: 'email', re: /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g },
+  // allow：只放行公开、非个人的固定地址（整串匹配，不分大小写）。
+  // noreply@anthropic.com 是提交说明里 AI 协作署名用的公开不收信地址（老大 12-10 定）。
+  { id: 'email', re: /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g, allow: ['noreply@anthropic.com'] },
   { id: 'api-key-sk', re: /\bsk-[A-Za-z0-9_-]{16,}\b/g },
   { id: 'bearer-token', re: /\bBearer\s+[A-Za-z0-9._~+/=-]{20,}/gi },
 ];
@@ -66,7 +68,9 @@ export function scanText(text, { privatePatterns = [] } = {}) {
     const line = lines[i];
     for (const rule of GENERIC_RULES) {
       rule.re.lastIndex = 0;
-      if (rule.re.test(line)) hits.push({ rule: rule.id, line: i + 1 });
+      const found = line.match(rule.re) || [];
+      const allow = rule.allow || [];
+      if (found.some((m) => !allow.includes(m.toLowerCase()))) hits.push({ rule: rule.id, line: i + 1 });
     }
     for (const frag of privatePatterns) {
       if (line.toLowerCase().includes(frag.toLowerCase())) {

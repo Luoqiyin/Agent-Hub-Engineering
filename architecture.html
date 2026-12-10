@@ -6128,7 +6128,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   html[data-inline], html[data-inline] body { background: transparent !important; }
   html[data-embed="true"] .diagram-container { animation: none !important; }
   /* 只保留一种配色，不提供主题和风格切换 */
-  [aria-label="切换颜色主题"], .preset-wrap { display: none !important; }
+  /* 官网里不需要主题、风格切换和导出 */
+  [aria-label="切换颜色主题"], .preset-wrap, .export-wrap { display: none !important; }
   /* 和官网一样的出场：上升淡入，依次出现 */
   @keyframes pv-rise { from { opacity: 0; transform: translateY(24px); } to { opacity: 1; transform: none; } }
   @media (prefers-reduced-motion: no-preference) {

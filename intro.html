@@ -77,7 +77,7 @@
 
   /* 结构图 */
   .diagram { margin-top: 28px; border-radius: 22px; overflow: hidden; border: 1px solid var(--line); background: rgba(10, 21, 48, .6); box-shadow: 0 30px 80px rgba(3, 8, 22, .45); }
-  .diagram iframe { display: block; width: 100%; height: min(78vh, 720px); border: 0; }
+  .diagram iframe { display: block; width: 100%; height: min(80vh, 760px); border: 0; }
   .diagram-foot { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px 18px; border-top: 1px solid var(--line); font-size: 13.5px; color: var(--muted); }
   .diagram-foot a { color: var(--amber); text-decoration: none; white-space: nowrap; }
   .steps { counter-reset: s; margin: 28px 0 0; padding: 0; list-style: none; display: grid; gap: 10px; }
@@ -146,7 +146,7 @@
     .compare { font-size: 14px; }
     .compare th:nth-child(2), .compare td:nth-child(2) { display: none; }
     .compare td:first-child { width: 34%; }
-    .diagram iframe { height: 62vh; }
+    .diagram iframe { height: calc(80vw + 190px); }
     dl.terms { grid-template-columns: 1fr; }
     dl.terms dt { padding-bottom: 0; }
     dl.terms dd { border-top: 0; padding-top: 2px; }
@@ -199,8 +199,8 @@
       <div class="eyebrow rv"><b>02</b>结构</div>
       <h2 id="p2" class="rv" style="--i:1">一句话，<em>在里面怎么走。</em></h2>
       <div class="diagram rv" style="--i:2">
-        <iframe src="architecture.html?embed=1" title="枢间整体结构图" loading="lazy"></iframe>
-        <div class="diagram-foot"><span>粗线是一条消息的主路线，红色虚线是权限和隐私检查；鼠标停在方块上可看说明。</span><a href="architecture.html">全屏看结构图 →</a></div>
+        <iframe src="architecture.html?present=1&amp;inline=1" title="枢间整体结构图（可缩放、拖动）" loading="lazy" allowfullscreen></iframe>
+        <div class="diagram-foot"><span>琥珀色粗线是一条消息的主路线，红色虚线是权限和隐私检查。右下角可以缩放，点方块看说明。</span><a href="architecture.html" target="_blank" rel="noopener">新窗口打开 →</a></div>
       </div>
       <ol class="steps">
         <li class="rv"><div><b>你说一句话</b><span>在桌面应用里打字，比如「帮我看看这个报错」。</span></div></li>

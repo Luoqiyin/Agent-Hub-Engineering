@@ -6120,7 +6120,13 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       linear-gradient(170deg, #163566 0%, #0A1530 55%) fixed;
   }
   html[data-theme] svg { font-family: "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif; }
-  html[data-embed="true"] body { background: transparent; }
+  /* 嵌在一页介绍里时：透明底、不带页脚，高度由外面按内容撑开 */
+  html[data-embed="true"], html[data-embed="true"] body { background: transparent !important; }
+  html[data-embed="true"] .pv-footer { display: none !important; }
+  /* 嵌在一页介绍里（inline）：去掉重复的大标题，透明底 */
+  html[data-inline] .header { display: none !important; }
+  html[data-inline], html[data-inline] body { background: transparent !important; }
+  html[data-embed="true"] .diagram-container { animation: none !important; }
   /* 只保留一种配色，不提供主题和风格切换 */
   [aria-label="切换颜色主题"], .preset-wrap { display: none !important; }
   /* 和官网一样的出场：上升淡入，依次出现 */
@@ -6135,7 +6141,17 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 </style>
 <script>
   // 固定用经典风格，忽略之前在本机存过的风格选择
-  addEventListener('DOMContentLoaded', () => { document.documentElement.setAttribute('data-preset', 'classic'); });
+  // 固定深色、经典风格：手机开浅色模式时，原工具会切到浅色主题，方块会发灰
+  (() => {
+    const el = document.documentElement;
+    const keep = () => {
+      if (el.getAttribute('data-theme') !== 'dark') el.setAttribute('data-theme', 'dark');
+      if (el.getAttribute('data-preset') !== 'classic') el.setAttribute('data-preset', 'classic');
+    };
+    keep();
+    if (new URLSearchParams(location.search).get('inline') === '1') el.setAttribute('data-inline', '');
+    new MutationObserver(keep).observe(el, { attributes: true, attributeFilter: ['data-theme', 'data-preset'] });
+  })();
 </script>
 </head>
 <body>
@@ -9006,7 +9022,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
        viewer signals without discarding their static meaning.
        ============================================================ */
     Archify.motionGovernor = (function () {
-      var STORAGE_KEY = 'archify-motion';
+      var STORAGE_KEY = 'pivoom-motion';
       var html = document.documentElement;
       var svg = document.querySelector('.diagram-container svg');
       var btn = document.getElementById('btn-motion');
@@ -9545,8 +9561,9 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       }
       function writeStored() {
         try {
-          if (readerPaused) localStorage.removeItem(STORAGE_KEY);
-          else localStorage.setItem(STORAGE_KEY, 'live');
+          // 默认动态；只有读者手动关掉才记成静态
+          if (readerPaused) localStorage.setItem(STORAGE_KEY, 'still');
+          else localStorage.removeItem(STORAGE_KEY);
         } catch (_) {}
       }
       function reducedMotion() {
@@ -9697,7 +9714,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       createFlows();
       html.setAttribute('data-motion-capable', 'true');
       btn.hidden = false;
-      readerPaused = readStored() !== 'live';
+      readerPaused = readStored() === 'still';
       btn.addEventListener('click', function () { setPaused(!readerPaused); });
       if (motionQuery) {
         if (typeof motionQuery.addEventListener === 'function') motionQuery.addEventListener('change', render);
